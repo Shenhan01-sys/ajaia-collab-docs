@@ -395,7 +395,8 @@ function Workspace({
             <a
               href={exportUrl}
               download
-              className={button.secondary}
+              // Phones use File > Download instead, to keep the header short.
+              className={`${button.secondary} max-sm:hidden`}
               onClick={(e) => {
                 e.preventDefault();
                 downloadMarkdown();
