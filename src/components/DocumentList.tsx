@@ -12,11 +12,16 @@ import {
 } from "@/lib/types";
 import { ApiRequestError, api, errorMessage } from "./api";
 import { ErrorAlert, Modal, RoleBadge, button } from "./ui";
+import { templates, type DocumentTemplate } from "./templates";
 
-const dateFormat = new Intl.DateTimeFormat("en-US", {
-  dateStyle: "medium",
-  timeStyle: "short",
-});
+function formatDate(value: string) {
+  const date = new Date(value);
+  const minutes = Math.floor(Math.max(0, Date.now() - date.getTime()) / 60_000);
+  if (minutes < 1) return "Just now";
+  if (minutes < 60) return `${minutes} min ago`;
+  if (minutes < 1440) return `${Math.floor(minutes / 60)} hr ago`;
+  return new Intl.DateTimeFormat("en-US", { dateStyle: "medium" }).format(date);
+}
 
 export function DocumentList() {
   const router = useRouter();
@@ -25,6 +30,9 @@ export function DocumentList() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<"create" | "upload" | "delete" | null>(null);
   const [toDelete, setToDelete] = useState<DocumentSummary | null>(null);
+  const [search, setSearch] = useState("");
+  const [ownership, setOwnership] = useState("anyone");
+  const [sort, setSort] = useState("modified");
 
   const load = useCallback(
     () =>
@@ -41,13 +49,13 @@ export function DocumentList() {
     void load();
   }, [load]);
 
-  async function createDocument() {
+  async function createDocument(template: DocumentTemplate) {
     setBusy("create");
     setError(null);
     try {
       const doc = await api<DocumentDetail>("/api/documents", {
         method: "POST",
-        json: {},
+        json: { title: template.title, content: template.content },
       });
       router.push(`/documents/${doc.id}`);
     } catch (e) {
@@ -95,7 +103,7 @@ export function DocumentList() {
   }
 
   return (
-    <div className="mx-auto w-full max-w-[800px] px-4 py-8">
+    <div className="mx-auto w-full max-w-[1040px] px-4 py-8 sm:px-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <h1 className="text-2xl font-semibold">Documents</h1>
         <div className="flex flex-col items-end gap-1">
@@ -107,14 +115,6 @@ export function DocumentList() {
               onClick={() => fileInput.current?.click()}
             >
               {busy === "upload" ? "Uploading…" : "Upload"}
-            </button>
-            <button
-              type="button"
-              className={button.primary}
-              disabled={busy !== null}
-              onClick={createDocument}
-            >
-              {busy === "create" ? "Creating…" : "New document"}
             </button>
           </div>
           <p className="text-xs text-zinc-500">Supported: .txt, .md, .docx (max 2 MB)</p>
@@ -137,6 +137,19 @@ export function DocumentList() {
         <ErrorAlert message={error} onDismiss={() => setError(null)} />
       </div>
 
+      <section className="mt-8" aria-labelledby="templates-heading">
+        <div className="flex items-baseline justify-between gap-4"><h2 id="templates-heading" className="text-base font-semibold">Start a new document</h2>{busy === "create" && <span className="text-sm text-zinc-500">Creating…</span>}</div>
+        <div className="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
+          {templates.map((template) => <button key={template.label} type="button" disabled={busy !== null} onClick={() => void createDocument(template)} className="group min-w-0 text-left disabled:opacity-50">
+            <span aria-hidden="true" className="flex h-40 w-full items-center justify-center overflow-hidden rounded-lg border border-zinc-200 bg-zinc-100 p-4 transition-colors group-hover:border-blue-500 group-focus-visible:outline-2 group-focus-visible:outline-blue-600">
+              <span className="flex h-full w-28 flex-col gap-2 overflow-hidden border border-zinc-200 bg-white px-3 py-3 shadow-sm">
+                {template.preview.length === 0 ? <span className="m-auto text-4xl font-light text-blue-600">+</span> : template.preview.map((line, index) => <span key={line} className={index === 0 ? "truncate text-[9px] font-bold text-zinc-700" : "truncate border-b border-zinc-100 pb-1 text-[7px] text-zinc-500"}>{line}</span>)}
+              </span>
+            </span><span className="mt-2 block text-sm font-medium text-zinc-800">{template.label}</span>
+          </button>)}
+        </div>
+      </section>
+
       {!data ? (
         error ? (
           <button type="button" className={`${button.secondary} mt-4`} onClick={() => {
@@ -150,17 +163,16 @@ export function DocumentList() {
         )
       ) : (
         <>
-          <Section
-            title="Owned by me"
-            documents={data.owned}
-            empty="You have no documents yet. Create one or upload a file to start."
-            onDelete={setToDelete}
-          />
-          <Section
-            title="Shared with me"
-            documents={data.shared}
-            empty="Nothing has been shared with you yet."
-          />
+          <section className="mt-10" aria-label="Recent documents">
+            <div className="flex flex-wrap items-end justify-between gap-3"><h2 className="text-base font-semibold">Recent documents</h2>
+              <div className="flex flex-wrap items-end gap-3">
+                <label className="text-xs font-medium text-zinc-600">Search<input type="search" value={search} onChange={e => setSearch(e.target.value)} placeholder="Search titles" className="mt-1 block w-full rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 sm:w-44" /></label>
+                <label className="text-xs font-medium text-zinc-600">Owner<select value={ownership} onChange={e => setOwnership(e.target.value)} className="mt-1 block rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900"><option value="anyone">Owned by anyone</option><option value="owned">Owned by me</option><option value="shared">Shared with me</option></select></label>
+                <label className="text-xs font-medium text-zinc-600">Sort by<select value={sort} onChange={e => setSort(e.target.value)} className="mt-1 block rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900"><option value="modified">Last modified</option><option value="title">Title A–Z</option></select></label>
+              </div>
+            </div>
+            <Section documents={[...data.owned, ...data.shared].filter(doc => (ownership === "anyone" || (ownership === "owned" ? doc.role === "owner" : doc.role !== "owner")) && doc.title.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())).sort((a, b) => sort === "title" ? a.title.localeCompare(b.title) : Date.parse(b.updatedAt) - Date.parse(a.updatedAt))} onDelete={setToDelete} />
+          </section>
         </>
       )}
 
@@ -189,25 +201,15 @@ export function DocumentList() {
   );
 }
 
-function Section({
-  title,
-  documents,
-  empty,
-  onDelete,
-}: {
-  title: string;
+function Section({ documents, onDelete }: {
   documents: DocumentSummary[];
-  empty: string;
-  onDelete?: (doc: DocumentSummary) => void;
+  onDelete: (doc: DocumentSummary) => void;
 }) {
   return (
-    <section className="mt-8" aria-label={title}>
-      <h2 className="mb-2 text-sm font-semibold tracking-wide text-zinc-600 uppercase">
-        {title}
-      </h2>
+    <div className="mt-4">
       {documents.length === 0 ? (
         <p className="rounded-lg border border-dashed border-zinc-300 bg-white/60 px-4 py-6 text-center text-sm text-zinc-500">
-          {empty}
+          No documents match. Create a document, upload a file, or change your filters.
         </p>
       ) : (
         <ul className="divide-y divide-zinc-200 rounded-lg border border-zinc-200 bg-white">
@@ -222,11 +224,11 @@ function Section({
                   <RoleBadge role={doc.role} />
                 </span>
                 <span className="block text-xs text-zinc-500">
-                  Updated {dateFormat.format(new Date(doc.updatedAt))}
+                  Updated {formatDate(doc.updatedAt)}
                   {doc.role !== "owner" && ` · Shared by ${doc.owner.name}`}
                 </span>
               </Link>
-              {onDelete && (
+              {doc.role === "owner" && (
                 <button
                   type="button"
                   onClick={() => onDelete(doc)}
@@ -240,6 +242,6 @@ function Section({
           ))}
         </ul>
       )}
-    </section>
+    </div>
   );
 }
