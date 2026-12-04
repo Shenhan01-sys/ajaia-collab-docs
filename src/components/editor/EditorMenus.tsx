@@ -9,6 +9,7 @@ import { openFindReplace } from "../editor-addons/find-replace";
 import { LINE_HEIGHTS } from "../editor-addons/line-height";
 import { Modal } from "../ui";
 import { MenuBar, type Menu, type MenuItem } from "./MenuBar";
+import { SpecialCharactersModal } from "./SpecialCharactersModal";
 
 export interface EditorMenusProps {
   editor: Editor;
@@ -45,24 +46,31 @@ const SHORTCUTS: [string, string][] = [
   ["Find", "Ctrl/⌘ + F"],
   ["Find and replace", "Ctrl + H"],
   ["Print or save as PDF", "Ctrl/⌘ + P"],
+  ["Clear formatting", "Ctrl/⌘ + \\"],
   ["Show this list", "Ctrl/⌘ + /"],
 ];
 
 export function EditorMenus(props: EditorMenusProps) {
   const { editor, role } = props;
   const [helpOpen, setHelpOpen] = useState(false);
+  const [charsOpen, setCharsOpen] = useState(false);
   const readOnly = role === "viewer";
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key === "/") {
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key === "/") {
         e.preventDefault();
         setHelpOpen(true);
+      } else if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key === "\\") {
+        if (readOnly) return;
+        e.preventDefault();
+        editor.view.focus();
+        editor.chain().focus().unsetAllMarks().clearNodes().unsetTextAlign().unsetLineHeight().run();
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  }, [editor, readOnly]);
 
   // Focus the text at once: TipTap's own focus() waits for a frame, and keys
   // pressed in between would still go to the menu bar.
@@ -149,6 +157,7 @@ export function EditorMenus(props: EditorMenusProps) {
         edit("Horizontal line", () => chain().setHorizontalRule().run()),
         edit("Page break", () => chain().insertPageBreak().run()),
         edit("Table of contents", () => chain().insertTableOfContents().run()),
+        edit("Special characters", () => setCharsOpen(true)),
         "separator",
         { label: "Comment", onSelect: props.onComment },
       ],
@@ -177,8 +186,10 @@ export function EditorMenus(props: EditorMenusProps) {
           edit(`Line spacing ${value}`, () => chain().setLineHeight(value).run()),
         ),
         "separator",
-        edit("Clear formatting", () =>
-          chain().unsetAllMarks().clearNodes().unsetTextAlign().unsetLineHeight().run(),
+        edit(
+          "Clear formatting",
+          () => chain().unsetAllMarks().clearNodes().unsetTextAlign().unsetLineHeight().run(),
+          "Ctrl/⌘ \\",
         ),
       ],
     },
@@ -193,6 +204,18 @@ export function EditorMenus(props: EditorMenusProps) {
   return (
     <>
       <MenuBar getMenus={getMenus} />
+      {charsOpen && (
+        <SpecialCharactersModal
+          onInsert={(char) => {
+            setCharsOpen(false);
+            chain().insertContent(char).run();
+          }}
+          onClose={() => {
+            setCharsOpen(false);
+            if (!readOnly) editor.view.focus();
+          }}
+        />
+      )}
       {helpOpen && (
         <Modal title="Keyboard shortcuts" onClose={() => setHelpOpen(false)}>
           <dl className="max-h-[60vh] divide-y divide-zinc-100 overflow-auto text-sm">

@@ -3,6 +3,7 @@
 // Docs-style toolbar. Marks, lists, alignment, quote, highlight, link and
 // undo/redo come from the Tiptap Simple Editor UI components (MIT); the style,
 // font, size, color, indent and clear-formatting controls are ours.
+import type { Mark } from "@tiptap/pm/model";
 import { EditorContext, useEditorState, type Editor } from "@tiptap/react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { BlockquoteButton } from "@/components/tiptap-ui/blockquote-button";
@@ -20,6 +21,7 @@ import {
 } from "@/components/tiptap-ui-primitive/popover";
 import { InsertImageButton } from "../editor-addons/image/InsertImageButton";
 import { LineHeightButton } from "../editor-addons/line-height/LineHeightButton";
+import { applyFormatMarks, captureFormatMarks } from "./formatPainter";
 import { InsertTableButton, TableBar } from "./TableTools";
 import { ZOOM_LEVELS } from "./useZoom";
 import "@/components/tiptap-styles/_variables.scss";
@@ -74,6 +76,7 @@ export function EditorToolbar({
 }) {
   const context = useMemo(() => ({ editor }), [editor]);
   const linkButton = useRef<HTMLButtonElement>(null);
+  const [painterMarks, setPainterMarks] = useState<Mark[] | null>(null);
 
   // Ctrl/Cmd+K opens the link popover, as in Google Docs.
   useEffect(() => {
@@ -86,6 +89,42 @@ export function EditorToolbar({
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [editor]);
+
+  // While Paint format is armed, apply captured marks to the next non-empty selection.
+  useEffect(() => {
+    if (!painterMarks || disabled) return;
+    const applyIfSelected = () => {
+      const { from, to, empty } = editor.state.selection;
+      if (empty) return;
+      editor
+        .chain()
+        .focus()
+        .command(({ tr, state }) => {
+          applyFormatMarks(tr, state, from, to, painterMarks);
+          return true;
+        })
+        .run();
+      setPainterMarks(null);
+    };
+    const onMouseUp = () => {
+      if (editor.isFocused) window.setTimeout(applyIfSelected, 0);
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setPainterMarks(null);
+        return;
+      }
+      if (editor.isFocused && !e.shiftKey && !editor.state.selection.empty) {
+        applyIfSelected();
+      }
+    };
+    window.addEventListener("mouseup", onMouseUp);
+    window.addEventListener("keyup", onKeyUp);
+    return () => {
+      window.removeEventListener("mouseup", onMouseUp);
+      window.removeEventListener("keyup", onKeyUp);
+    };
+  }, [editor, painterMarks, disabled]);
 
   const state = useEditorState({
     editor,
@@ -138,6 +177,32 @@ export function EditorToolbar({
         <fieldset disabled={disabled} className="contents">
           <UndoRedoButton action="undo" />
           <UndoRedoButton action="redo" />
+          <Button
+            type="button"
+            variant="ghost"
+            tooltip={painterMarks ? "Cancel paint format (Esc)" : "Paint format"}
+            aria-label="Paint format"
+            aria-pressed={painterMarks !== null}
+            data-active-state={painterMarks !== null ? "on" : "off"}
+            disabled={disabled}
+            onClick={() =>
+              setPainterMarks((cur) => (cur ? null : captureFormatMarks(editor.state)))
+            }
+          >
+            <svg
+              aria-hidden="true"
+              className="h-4 w-4"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="M19 3H5a2 2 0 0 0-2 2v2a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2Z" />
+              <path d="M12 9v4l-2 2v6h4v-6l-2-2" />
+            </svg>
+          </Button>
           <Divider />
           <select
             aria-label="Text style"
@@ -249,6 +314,7 @@ export function EditorToolbar({
           <BlockquoteButton />
           <TextButton
             label="Clear formatting"
+            shortcut="mod+\"
             disabled={disabled}
             onClick={() => chain().unsetAllMarks().clearNodes().unsetTextAlign().unsetLineHeight().run()}
           >

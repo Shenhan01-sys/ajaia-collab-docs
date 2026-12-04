@@ -1,0 +1,79 @@
+import { describe, expect, it } from "vitest";
+import { EditorState, TextSelection } from "@tiptap/pm/state";
+import { getSchema } from "@tiptap/core";
+import { editorExtensions } from "@/components/editor/extensions";
+import { applyFormatMarks, captureFormatMarks } from "@/components/editor/formatPainter";
+import { SPECIAL_CHARACTERS } from "@/components/editor/SpecialCharactersModal";
+
+function stateFromHtml(html: string) {
+  const schema = getSchema(editorExtensions({ canEdit: true }));
+  // Build simple formatted nodes directly from schema for deterministic unit testing.
+  const bold = schema.marks.bold.create();
+  const italic = schema.marks.italic.create();
+  const textStyle = schema.marks.textStyle.create({ color: "#dc2626", fontSize: "18pt" });
+  const highlight = schema.marks.highlight.create({ color: "#fef08a" });
+  const link = schema.marks.link.create({ href: "https://example.com" });
+  const underline = schema.marks.underline.create();
+
+  const p = schema.nodes.paragraph.create(null, [
+    schema.text("plain "),
+    schema.text("styled", [bold, italic, textStyle, highlight, link]),
+    schema.text(" "),
+    schema.text("target", [underline]),
+  ]);
+  const doc = schema.nodes.doc.create(null, [p]);
+  return { state: EditorState.create({ schema, doc }), html };
+}
+
+describe("formatPainter", () => {
+  it("captures formatting marks from the first text in a range and excludes link marks", () => {
+    const { state: base } = stateFromHtml("");
+    // Position: "plain " = 6 chars (pos 1..7), "styled" = pos 7..13, " " = 13..14, "target" = 14..20
+    const selected = base.apply(base.tr.setSelection(TextSelection.create(base.doc, 7, 13)));
+    const marks = captureFormatMarks(selected);
+    const names = marks.map((m) => m.type.name).sort();
+    expect(names).toEqual(["bold", "highlight", "italic", "textStyle"]);
+
+    // Apply onto "target" (14..20) which currently has underline -> underline is replaced.
+    const tr = applyFormatMarks(selected.tr, selected, 14, 20, marks);
+    const next = selected.apply(tr);
+    let targetMarks: string[] = [];
+    next.doc.nodesBetween(14, 20, (node) => {
+      if (node.isText) targetMarks = node.marks.map((m) => m.type.name).sort();
+    });
+    expect(targetMarks).toEqual(["bold", "highlight", "italic", "textStyle"]);
+
+    // Verify captured textStyle attributes survived.
+    let color: string | undefined;
+    next.doc.nodesBetween(14, 20, (node) => {
+      const ts = node.marks.find((m) => m.type.name === "textStyle");
+      if (ts) color = ts.attrs.color as string | undefined;
+    });
+    expect(color).toBe("#dc2626");
+  });
+
+  it("replaces existing marks with empty list when source is plain text", () => {
+    const { state: base } = stateFromHtml("");
+    // Caret inside "plain " at pos 3
+    const atPlain = base.apply(base.tr.setSelection(TextSelection.create(base.doc, 3, 3)));
+    const plainMarks = captureFormatMarks(atPlain);
+    expect(plainMarks).toEqual([]);
+
+    const tr = applyFormatMarks(atPlain.tr, atPlain, 14, 20, plainMarks);
+    const next = atPlain.apply(tr);
+    let targetMarks: string[] = [];
+    next.doc.nodesBetween(14, 20, (node) => {
+      if (node.isText) targetMarks = node.marks.map((m) => m.type.name);
+    });
+    expect(targetMarks).toEqual([]);
+  });
+});
+
+describe("SPECIAL_CHARACTERS", () => {
+  it("contains common symbols, arrows, and emoji without external dependencies", () => {
+    const chars = new Set(SPECIAL_CHARACTERS.map((c) => c.char));
+    for (const expected of ["→", "©", "™", "°", "±", "✓", "•", "—"]) {
+      expect(chars.has(expected)).toBe(true);
+    }
+  });
+});
