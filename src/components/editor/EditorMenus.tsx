@@ -42,7 +42,7 @@ const SHORTCUTS: [string, string][] = [
   ["Checklist", "Ctrl/⌘ + Shift + 9"],
   ["Quote", "Ctrl/⌘ + Shift + B"],
   ["Align left, center, right, justify", "Ctrl/⌘ + Shift + L, E, R, J"],
-  ["Indent or outdent a list item", "Tab / Shift + Tab"],
+  ["Indent or outdent paragraph or list item", "Tab / Shift + Tab"],
   ["Next or previous table cell", "Tab / Shift + Tab"],
   ["Undo / Redo", "Ctrl/⌘ + Z / Ctrl/⌘ + Shift + Z"],
   ["Select all", "Ctrl/⌘ + A"],
@@ -73,7 +73,7 @@ export function EditorMenus(props: EditorMenusProps) {
         if (readOnly) return;
         e.preventDefault();
         editor.view.focus();
-        editor.chain().focus().unsetAllMarks().clearNodes().unsetTextAlign().unsetLineHeight().run();
+        editor.chain().focus().unsetAllMarks().clearNodes().unsetTextAlign().unsetLineHeight().unsetIndent().run();
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -214,7 +214,7 @@ export function EditorMenus(props: EditorMenusProps) {
         "separator",
         edit(
           "Clear formatting",
-          () => chain().unsetAllMarks().clearNodes().unsetTextAlign().unsetLineHeight().run(),
+          () => chain().unsetAllMarks().clearNodes().unsetTextAlign().unsetLineHeight().unsetIndent().run(),
           "Ctrl/⌘ \\",
         ),
       ],

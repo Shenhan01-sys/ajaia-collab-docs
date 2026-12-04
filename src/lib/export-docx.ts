@@ -428,7 +428,10 @@ function paragraphOptionsFromElement(el: ElementNode | null, blockStyle: BlockSt
   const css = el ? parseCssDeclarations(attr(el.attrs, "style")) : {};
   const alignment = parseAlignment(css["text-align"] ?? (el ? attr(el.attrs, "align") : null));
   const spacing = parseLineSpacing(css["line-height"]);
-  const indent = blockStyle.indentLeft ? { left: blockStyle.indentLeft } : undefined;
+  const rawIndent = el ? Number(attr(el.attrs, "data-indent")) : 0;
+  const paraIndent = Number.isFinite(rawIndent) && rawIndent > 0 ? Math.min(8, Math.floor(rawIndent)) * 360 : 0;
+  const totalIndent = (blockStyle.indentLeft ?? 0) + paraIndent;
+  const indent = totalIndent > 0 ? { left: totalIndent } : undefined;
   const border = blockStyle.leftBorder ? { left: blockStyle.leftBorder } : undefined;
   const shading = blockStyle.shadingFill ? { type: ShadingType.CLEAR, fill: blockStyle.shadingFill } : undefined;
   return {

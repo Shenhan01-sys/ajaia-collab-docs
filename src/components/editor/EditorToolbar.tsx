@@ -131,15 +131,17 @@ export function EditorToolbar({
     selector: ({ editor: e }) => {
       const style = e.getAttributes("textStyle");
       const item = e.isActive("taskItem") ? "taskItem" : "listItem";
+      const inList = e.isActive("listItem") || e.isActive("taskItem");
+      const inTable = e.isActive("table");
       return {
         heading: ([1, 2, 3] as const).find((level) => e.isActive("heading", { level })) ?? 0,
         font: (style.fontFamily as string | undefined) ?? "",
         size: (style.fontSize as string | undefined) ?? "",
         color: (style.color as string | undefined) ?? "",
         listItem: item,
-        canIndent: e.can().sinkListItem(item),
-        canOutdent: e.can().liftListItem(item),
-        inTable: e.isActive("table"),
+        canIndent: inList ? e.can().sinkListItem(item) : !inTable && e.can().increaseIndent(),
+        canOutdent: inList ? e.can().liftListItem(item) : !inTable && e.can().decreaseIndent(),
+        inTable,
       };
     },
   });
@@ -299,7 +301,7 @@ export function EditorToolbar({
             label="Decrease indent"
             shortcut="shift+tab"
             disabled={disabled || !state.canOutdent}
-            onClick={() => chain().liftListItem(state.listItem).run()}
+            onClick={() => chain().decreaseIndent().run()}
           >
             ⇤
           </TextButton>
@@ -307,7 +309,7 @@ export function EditorToolbar({
             label="Increase indent"
             shortcut="tab"
             disabled={disabled || !state.canIndent}
-            onClick={() => chain().sinkListItem(state.listItem).run()}
+            onClick={() => chain().increaseIndent().run()}
           >
             ⇥
           </TextButton>
@@ -316,7 +318,7 @@ export function EditorToolbar({
             label="Clear formatting"
             shortcut="mod+\"
             disabled={disabled}
-            onClick={() => chain().unsetAllMarks().clearNodes().unsetTextAlign().unsetLineHeight().run()}
+            onClick={() => chain().unsetAllMarks().clearNodes().unsetTextAlign().unsetLineHeight().unsetIndent().run()}
           >
             <span className="line-through">Tx</span>
           </TextButton>

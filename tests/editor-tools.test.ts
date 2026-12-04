@@ -1,10 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { EditorState, TextSelection } from "@tiptap/pm/state";
 import { getSchema } from "@tiptap/core";
+import mammoth from "mammoth";
 import { editorExtensions } from "@/components/editor/extensions";
 import { applyFormatMarks, captureFormatMarks } from "@/components/editor/formatPainter";
+import { clearIndent, MAX_INDENT, stepIndent } from "@/components/editor/indent";
 import { SPECIAL_CHARACTERS } from "@/components/editor/SpecialCharactersModal";
 import { formatTodayDate, transformCase } from "@/components/editor/textTools";
+import { htmlToMarkdown } from "@/lib/export";
+import { htmlToDocxBuffer } from "@/lib/export-docx";
 
 function stateFromHtml(html: string) {
   const schema = getSchema(editorExtensions({ canEdit: true }));
@@ -89,5 +93,52 @@ describe("textTools", () => {
   it("formats today's date in locale medium style", () => {
     const out = formatTodayDate(new Date("2026-12-05T10:00:00Z"), "en-US");
     expect(out).toBe("Dec 5, 2026");
+  });
+});
+
+describe("paragraph indent and export compatibility", () => {
+  it("increases, decreases, clamps at MAX_INDENT, and clears indent on paragraphs and headings", () => {
+    const schema = getSchema(editorExtensions({ canEdit: true }));
+    const doc = schema.nodes.doc.create(null, [
+      schema.nodes.paragraph.create(null, [schema.text("Alpha")]),
+      schema.nodes.heading.create({ level: 2 }, [schema.text("Beta")]),
+    ]);
+    let state = EditorState.create({ schema, doc });
+    // Select across both paragraph and heading
+    state = state.apply(state.tr.setSelection(TextSelection.create(state.doc, 2, 10)));
+
+    expect(stepIndent(state.tr, state, -1)).toBe(false);
+
+    for (let i = 1; i <= MAX_INDENT; i++) {
+      const tr = state.tr;
+      expect(stepIndent(tr, state, 1)).toBe(true);
+      state = state.apply(tr);
+      expect(state.doc.child(0).attrs.indent).toBe(i);
+      expect(state.doc.child(1).attrs.indent).toBe(i);
+    }
+
+    // Clamped at MAX_INDENT
+    expect(stepIndent(state.tr, state, 1)).toBe(false);
+
+    // Decrease once
+    const decTr = state.tr;
+    expect(stepIndent(decTr, state, -1)).toBe(true);
+    state = state.apply(decTr);
+    expect(state.doc.child(0).attrs.indent).toBe(MAX_INDENT - 1);
+
+    // Clear indent
+    const clrTr = state.tr;
+    expect(clearIndent(clrTr, state)).toBe(true);
+    state = state.apply(clrTr);
+    expect(state.doc.child(0).attrs.indent).toBe(0);
+    expect(state.doc.child(1).attrs.indent).toBe(0);
+  });
+
+  it("exports indented paragraphs cleanly to Markdown and DOCX", async () => {
+    const html = '<p data-indent="2" style="margin-left: 56px">Indented paragraph</p>';
+    expect(htmlToMarkdown(html)).toBe("Indented paragraph\n");
+    const buf = await htmlToDocxBuffer(html, "Indent Test");
+    const result = await mammoth.convertToHtml({ buffer: buf });
+    expect(result.value).toContain("Indented paragraph");
   });
 });

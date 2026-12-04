@@ -12,6 +12,7 @@ import { CharacterCount, Selection } from "@tiptap/extensions";
 import StarterKit from "@tiptap/starter-kit";
 import { LineHeight } from "../editor-addons/line-height";
 import { HeadingAnchor, PageBreak, TableOfContents } from "./blocks";
+import { Indent } from "./indent";
 import { SuggestionDelete, SuggestionInsert } from "./suggestions";
 
 export function editorExtensions({
@@ -38,6 +39,7 @@ export function editorExtensions({
     TableKit,
     Image,
     LineHeight,
+    Indent,
     // A character is raised or lowered, never both.
     Superscript.extend({ excludes: "superscript subscript" }),
     Subscript.extend({ excludes: "superscript subscript" }),
