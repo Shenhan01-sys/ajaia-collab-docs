@@ -18,6 +18,8 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/tiptap-ui-primitive/popover";
+import { InsertImageButton } from "../editor-addons/image/InsertImageButton";
+import { LineHeightButton } from "../editor-addons/line-height/LineHeightButton";
 import { InsertTableButton, TableBar } from "./TableTools";
 import "@/components/tiptap-styles/_variables.scss";
 import "@/components/tiptap-styles/_keyframe-animations.scss";
@@ -177,6 +179,7 @@ export function EditorToolbar({
           <LinkPopover ref={linkButton} tooltip="Link" shortcutKeys="mod+k" />
           {/* Tables cannot be nested from here. */}
           <InsertTableButton editor={editor} disabled={disabled || state.inTable} />
+          <InsertImageButton editor={editor} />
         </fieldset>
         <Button
           type="button"
@@ -193,6 +196,7 @@ export function EditorToolbar({
           <TextAlignButton align="center" />
           <TextAlignButton align="right" />
           <TextAlignButton align="justify" />
+          <LineHeightButton editor={editor} />
           <Divider />
           <ListButton type="bulletList" />
           <ListButton type="orderedList" />
@@ -217,7 +221,7 @@ export function EditorToolbar({
           <TextButton
             label="Clear formatting"
             disabled={disabled}
-            onClick={() => chain().unsetAllMarks().clearNodes().unsetTextAlign().run()}
+            onClick={() => chain().unsetAllMarks().clearNodes().unsetTextAlign().unsetLineHeight().run()}
           >
             <span className="line-through">Tx</span>
           </TextButton>

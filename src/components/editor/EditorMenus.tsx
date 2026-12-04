@@ -6,6 +6,7 @@ import type { Editor } from "@tiptap/react";
 import { useEffect, useState } from "react";
 import type { Role } from "@/lib/types";
 import { openFindReplace } from "../editor-addons/find-replace";
+import { LINE_HEIGHTS } from "../editor-addons/line-height";
 import { Modal } from "../ui";
 import { MenuBar, type Menu, type MenuItem } from "./MenuBar";
 
@@ -128,6 +129,14 @@ export function EditorMenus(props: EditorMenusProps) {
           disabled: readOnly || editor.isActive("table"),
           onSelect: () => openFromToolbar("Insert table"),
         },
+        edit("Image", () =>
+          // The URL dialog belongs to the toolbar button.
+          setTimeout(() => {
+            Array.from(document.querySelectorAll<HTMLButtonElement>('[role="toolbar"] button'))
+              .find((button) => button.textContent === "Insert image")
+              ?.click();
+          }, 0),
+        ),
         edit("Checklist", () => chain().toggleTaskList().run()),
         edit("Horizontal line", () => chain().setHorizontalRule().run()),
         "separator",
@@ -152,7 +161,13 @@ export function EditorMenus(props: EditorMenusProps) {
         edit("Align right", () => chain().setTextAlign("right").run()),
         edit("Justify", () => chain().setTextAlign("justify").run()),
         "separator",
-        edit("Clear formatting", () => chain().unsetAllMarks().clearNodes().unsetTextAlign().run()),
+        ...LINE_HEIGHTS.map((value) =>
+          edit(`Line spacing ${value}`, () => chain().setLineHeight(value).run()),
+        ),
+        "separator",
+        edit("Clear formatting", () =>
+          chain().unsetAllMarks().clearNodes().unsetTextAlign().unsetLineHeight().run(),
+        ),
       ],
     },
     {

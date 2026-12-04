@@ -10,6 +10,7 @@ import { createSaver, registerSaver, type SaveState } from "./autosave";
 import { COMMENT_ANCHOR_EVENT, CommentAnchors } from "./comments/CommentAnchors";
 import CommentsPanel from "./comments/CommentsPanel";
 import { FindReplace, FindReplaceBar } from "./editor-addons/find-replace";
+import { Ruler, type Margins } from "./editor-addons/ruler/Ruler";
 import { EditorMenus } from "./editor/EditorMenus";
 import { EditorToolbar } from "./editor/EditorToolbar";
 import { editorExtensions } from "./editor/extensions";
@@ -84,6 +85,18 @@ export function DocumentEditor({ id, currentUser }: { id: string; currentUser: U
 
 type Panel = "comments" | "history" | "outline" | null;
 
+const PAGE_WIDTH = 816;
+const DEFAULT_MARGINS: Margins = { left: 96, right: 96 };
+
+/** Ruler margins as a share of the page, so they scale with a narrow window. */
+function pageMargins({ left, right }: Margins): React.CSSProperties | undefined {
+  if (left === DEFAULT_MARGINS.left && right === DEFAULT_MARGINS.right) return undefined;
+  return {
+    "--margin-left": `${(left / PAGE_WIDTH) * 100}%`,
+    "--margin-right": `${(right / PAGE_WIDTH) * 100}%`,
+  } as React.CSSProperties;
+}
+
 function Workspace({
   doc,
   currentUser,
@@ -101,6 +114,7 @@ function Workspace({
   const [shares, setShares] = useState(doc.shares);
   const [sharing, setSharing] = useState(false);
   const [panel, setPanel] = useState<Panel>(null);
+  const [margins, setMargins] = useState(DEFAULT_MARGINS);
   const presence = usePresence(doc.id);
   const router = useRouter();
   const [actionError, setActionError] = useState<string | null>(null);
@@ -405,7 +419,13 @@ function Workspace({
 
       <div className="editor-body relative flex min-h-0 flex-1">
         <div className="editor-canvas min-w-0 flex-1 overflow-auto bg-[#f1f3f4] px-3 py-5">
-          <div className="doc-page">
+          {canEdit && (
+            // Margins are a view setting kept in this browser, not part of the document.
+            <div className="print-hide mb-2 hidden sm:block">
+              <Ruler documentId={doc.id} onChange={setMargins} />
+            </div>
+          )}
+          <div className="doc-page" style={pageMargins(margins)}>
             {editor ? (
               <EditorContent editor={editor} />
             ) : (
