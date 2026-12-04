@@ -1,0 +1,4 @@
+Sample plain text upload
+
+Each blank line starts a new paragraph.
+A single line break stays inside the paragraph.

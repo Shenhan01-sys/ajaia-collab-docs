@@ -17,7 +17,11 @@ export async function convertUpload(fileName: string, bytes: Uint8Array): Promis
   const title = fileName.slice(0, -extension.length).trim().slice(0, MAX_TITLE_LENGTH).trim() || "Imported document";
   if (extension === ".docx") {
     try {
-      const result = await mammoth.convertToHtml({ buffer: Buffer.from(bytes) });
+      // mammoth drops underline by default; keep it because the editor supports it.
+      const result = await mammoth.convertToHtml(
+        { buffer: Buffer.from(bytes) },
+        { styleMap: ["u => u"] },
+      );
       return { title, html: result.value };
     } catch { throw new ImportError(400, "Invalid DOCX file"); }
   }
