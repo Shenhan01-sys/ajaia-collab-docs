@@ -90,7 +90,7 @@ if missing_route; then skip 'presence'; else
   check 'Alice heartbeat after Bob leaves' 200 alice POST "$DOC/presence"
   assert_json 'Bob absent' "all(u['id'] != 'u_bob' for u in d['active'])"
 fi
-check 'delete test document' 204 alice DELETE "$DOC"
-[ -n "$PRIVATE" ] && check 'delete private test document' 204 alice DELETE "/api/documents/$PRIVATE"
+check 'delete test document' 204 alice DELETE "$DOC?permanent=1"
+[ -n "$PRIVATE" ] && check 'delete private test document' 204 alice DELETE "/api/documents/$PRIVATE?permanent=1"
 echo "passed: $PASS  failed: $FAIL  skipped: $SKIP"
 [ "$FAIL" -eq 0 ]
