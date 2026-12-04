@@ -5,6 +5,7 @@ import { useState } from "react";
 import type { User } from "@/lib/types";
 import { api, errorMessage } from "./api";
 import { discardAllSavers, flushAllSavers } from "./autosave";
+import { Logo } from "./Logo";
 import { button } from "./ui";
 
 export function AppHeader({ user }: { user: User | null }) {
@@ -36,7 +37,8 @@ export function AppHeader({ user }: { user: User | null }) {
   return (
     <header className="print-hide border-b border-zinc-200 bg-white">
       <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-1.5">
-        <Link href={user ? "/documents" : "/"} className="font-semibold">
+        <Link href={user ? "/documents" : "/"} className="flex items-center gap-2 font-semibold">
+          <Logo />
           Ajaia Docs
         </Link>
         {user && (
