@@ -12,6 +12,7 @@ import { CharacterCount, Selection } from "@tiptap/extensions";
 import StarterKit from "@tiptap/starter-kit";
 import { LineHeight } from "../editor-addons/line-height";
 import { HeadingAnchor, PageBreak, TableOfContents } from "./blocks";
+import { SuggestionDelete, SuggestionInsert } from "./suggestions";
 
 export function editorExtensions({
   canEdit,
@@ -43,6 +44,8 @@ export function editorExtensions({
     PageBreak,
     HeadingAnchor,
     TableOfContents,
+    SuggestionInsert,
+    SuggestionDelete,
     CharacterCount,
     // Keeps the selection visible while a toolbar popover has the focus.
     Selection,

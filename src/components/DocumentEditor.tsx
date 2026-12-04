@@ -20,7 +20,9 @@ import { FindReplace, FindReplaceBar } from "./editor-addons/find-replace";
 import { Notice } from "./Notice";
 import { Ruler, type Margins } from "./editor-addons/ruler/Ruler";
 import { EditorMenus } from "./editor/EditorMenus";
-import { EditorToolbar } from "./editor/EditorToolbar";
+import { EditorToolbar, type EditMode } from "./editor/EditorToolbar";
+import { SuggestionList } from "./editor/SuggestionList";
+import { isSuggestingEnabled, Suggesting } from "./editor/suggestions";
 import { editorExtensions } from "./editor/extensions";
 import { LastEdit } from "./editor/LastEdit";
 import { useZoom } from "./editor/useZoom";
@@ -174,6 +176,9 @@ function Workspace({
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const exportUrl = `/api/documents/${doc.id}/export`;
+  const canSuggest = canEdit && isSuggestingEnabled();
+  const [mode, setMode] = useState<EditMode>("editing");
+  const viewing = mode === "viewing";
 
   const editor = useEditor({
     // Search and comment highlights are decorations; the saved HTML is unaffected.
@@ -182,6 +187,9 @@ function Workspace({
       FindReplace,
       CommentAnchors,
       ...collab.extensions,
+      ...(canSuggest
+        ? [Suggesting.configure({ author: { id: currentUser.id, name: currentUser.name } })]
+        : []),
     ],
     // When co-editing, the text comes from the shared document.
     content: collab.active ? undefined : doc.content,
@@ -196,6 +204,13 @@ function Workspace({
       saver.queue({ content: e.getHTML() });
     },
   });
+
+  function changeMode(next: EditMode) {
+    if (!editor) return;
+    editor.commands.setSuggesting(next === "suggesting");
+    editor.setEditable(next !== "viewing", false);
+    setMode(next);
+  }
 
   /** Show a newer server copy in place, keeping the cursor where it was. */
   const showServerCopy = useCallback(
@@ -453,7 +468,7 @@ function Workspace({
         {editor && (
           <EditorMenus
             editor={editor}
-            role={doc.role}
+            role={viewing ? "viewer" : doc.role}
             onNewDocument={() => {
               if (mayLeave()) void createAndOpen({});
             }}
@@ -483,10 +498,12 @@ function Workspace({
           <div className="relative mt-1">
             <EditorToolbar
               editor={editor}
-              disabled={!canEdit}
+              disabled={!canEdit || viewing}
               onComment={() => setPanel("comments")}
               zoom={zoom}
               onZoomChange={setZoom}
+              mode={canSuggest ? mode : undefined}
+              onModeChange={changeMode}
             />
           </div>
         )}
@@ -505,6 +522,12 @@ function Workspace({
             : canEdit
               ? `You can edit · Shared by ${doc.owner.name}`
               : `View only — shared by ${doc.owner.name}`}
+        </p>
+      )}
+      {mode === "suggesting" && (
+        <p className="print-hide border-b border-emerald-200 bg-emerald-50 px-4 py-1.5 text-sm text-emerald-900">
+          Suggesting: typed and deleted text is marked for review. Formatting changes are off in
+          this mode.
         </p>
       )}
       {saveState.kind === "conflict" && (
@@ -588,6 +611,9 @@ function Workspace({
           </div>
           <div className="min-h-0 flex-1 overflow-auto">
             <div className={panel === "comments" ? "h-full" : "hidden"}>
+              {editor && isSuggestingEnabled() && (
+                <SuggestionList editor={editor} canResolve={canEdit && !viewing} />
+              )}
               <CommentsPanel
                 documentId={doc.id}
                 currentUser={currentUser}

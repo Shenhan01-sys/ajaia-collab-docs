@@ -49,6 +49,8 @@ const COLORS = [
   ["Pink", "#db2777"],
 ] as const;
 
+export type EditMode = "editing" | "suggesting" | "viewing";
+
 const selectClass =
   "h-8 rounded-md border border-transparent bg-transparent px-1 text-sm hover:bg-zinc-200/60 disabled:opacity-40";
 
@@ -58,12 +60,17 @@ export function EditorToolbar({
   onComment,
   zoom,
   onZoomChange,
+  mode,
+  onModeChange,
 }: {
   editor: Editor;
   disabled: boolean;
   onComment: () => void;
   zoom: number;
   onZoomChange: (zoom: number) => void;
+  /** Shown only when suggesting mode is available to this user. */
+  mode?: EditMode;
+  onModeChange: (mode: EditMode) => void;
 }) {
   const context = useMemo(() => ({ editor }), [editor]);
   const linkButton = useRef<HTMLButtonElement>(null);
@@ -248,6 +255,19 @@ export function EditorToolbar({
             <span className="line-through">Tx</span>
           </TextButton>
         </fieldset>
+        {mode && (
+          <select
+            aria-label="Editing mode"
+            title="Editing mode"
+            className={`${selectClass} ml-auto w-32 font-medium`}
+            value={mode}
+            onChange={(e) => onModeChange(e.target.value as EditMode)}
+          >
+            <option value="editing">Editing</option>
+            <option value="suggesting">Suggesting</option>
+            <option value="viewing">Viewing</option>
+          </select>
+        )}
       </div>
       {state.inTable && !disabled && <TableBar editor={editor} />}
     </EditorContext.Provider>

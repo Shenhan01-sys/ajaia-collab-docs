@@ -253,6 +253,17 @@ body {
   color: var(--color-zinc-500);
 }
 
+/* Suggested changes waiting for review. */
+.ProseMirror span[data-suggest="insert"] {
+  color: var(--color-emerald-700);
+  text-decoration: underline;
+}
+
+.ProseMirror span[data-suggest="delete"] {
+  color: var(--color-red-700);
+  text-decoration: line-through;
+}
+
 /* Other people's cursors while co-editing; their colour is set inline. */
 .collaboration-carets__caret {
   position: relative;
