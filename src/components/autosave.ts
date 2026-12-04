@@ -24,6 +24,8 @@ export interface Saver {
   flushOnExit(): void;
   /** True when leaving now could lose work. */
   atRisk(): boolean;
+  /** Give up on unsaved text, after the user chose to leave anyway. */
+  discard(): void;
 }
 
 export function createSaver(
@@ -97,6 +99,11 @@ export function createSaver(
       const content = pending ?? sending;
       return content !== null && (failures > 0 || tooBigForExit(content));
     },
+    discard() {
+      clearTimeout(timer);
+      pending = null;
+      failures = 0;
+    },
   };
 }
 
@@ -112,4 +119,8 @@ export function registerSaver(saver: Saver): () => void {
 export async function flushAllSavers(): Promise<boolean> {
   await Promise.all([...active].map((s) => s.flush()));
   return [...active].every((s) => !s.atRisk());
+}
+
+export function discardAllSavers(): void {
+  active.forEach((s) => s.discard());
 }

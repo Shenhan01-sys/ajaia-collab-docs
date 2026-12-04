@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useState } from "react";
 import type { User } from "@/lib/types";
 import { api, errorMessage } from "./api";
-import { flushAllSavers } from "./autosave";
+import { discardAllSavers, flushAllSavers } from "./autosave";
 import { button } from "./ui";
 
 export function AppHeader({ user }: { user: User | null }) {
@@ -15,8 +15,13 @@ export function AppHeader({ user }: { user: User | null }) {
     setBusy(true);
     setError(null);
     try {
+      // A refused save (e.g. access was removed) must not trap the user here.
       if (!(await flushAllSavers())) {
-        throw new Error("Your latest changes are not saved yet. Try again in a moment.");
+        if (!window.confirm("Your latest changes are not saved. Switch user anyway?")) {
+          setBusy(false);
+          return;
+        }
+        discardAllSavers();
       }
       await api("/api/session", { method: "DELETE" });
       // Full navigation so no data from the previous user stays in memory.
