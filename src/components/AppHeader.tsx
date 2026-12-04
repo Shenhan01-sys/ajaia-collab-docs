@@ -5,12 +5,14 @@ import { useState } from "react";
 import type { User } from "@/lib/types";
 import { api, errorMessage } from "./api";
 import { discardAllSavers, flushAllSavers } from "./autosave";
+import { useConfirm } from "./ConfirmDialog";
 import { Logo } from "./Logo";
 import { button } from "./ui";
 
 export function AppHeader({ user }: { user: User | null }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [confirm, confirmDialog] = useConfirm();
 
   async function switchUser() {
     setBusy(true);
@@ -18,7 +20,13 @@ export function AppHeader({ user }: { user: User | null }) {
     try {
       // A refused save (e.g. access was removed) must not trap the user here.
       if (!(await flushAllSavers())) {
-        if (!window.confirm("Your latest changes are not saved. Switch user anyway?")) {
+        const goAhead = await confirm({
+          title: "Switch user?",
+          message: "Your latest changes are not saved. Switching user discards them.",
+          confirmLabel: "Switch anyway",
+          cancelLabel: "Stay",
+        });
+        if (!goAhead) {
           setBusy(false);
           return;
         }
@@ -63,6 +71,7 @@ export function AppHeader({ user }: { user: User | null }) {
           {error}
         </p>
       )}
+      {confirmDialog}
     </header>
   );
 }

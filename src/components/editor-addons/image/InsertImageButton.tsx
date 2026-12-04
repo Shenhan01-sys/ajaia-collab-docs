@@ -169,8 +169,16 @@ export function InsertImageButton({ editor }: { editor: Editor | null }) {
                     e.target.value = "";
                     handleFileChange(file);
                   }}
-                  className="block w-full text-sm file:mr-3 file:rounded file:border file:border-zinc-300 file:bg-zinc-50 file:px-3 file:py-1.5 file:text-sm hover:file:bg-zinc-100"
+                  className="hidden"
                 />
+                {/* The native picker button is hidden behind this one. */}
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="w-full rounded-lg border border-dashed border-zinc-300 bg-zinc-50 px-3 py-5 text-sm font-medium text-blue-700 hover:border-blue-500 hover:bg-blue-50"
+                >
+                  Choose an image
+                </button>
                 {error && (
                   <p role="alert" className="text-sm text-red-700">
                     {error}

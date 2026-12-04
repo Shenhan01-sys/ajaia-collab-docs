@@ -11,6 +11,62 @@ body {
   outline-offset: 1px;
 }
 
+/* Checkboxes, radios and number fields drawn by the app, not the browser. */
+input:is([type="checkbox"], [type="radio"]) {
+  appearance: none;
+  display: inline-grid;
+  place-content: center;
+  flex-shrink: 0;
+  width: 1rem;
+  height: 1rem;
+  margin: 0;
+  border: 1.5px solid var(--color-zinc-400);
+  border-radius: 3px;
+  background: #fff;
+  cursor: pointer;
+}
+
+input[type="radio"] {
+  border-radius: 9999px;
+}
+
+input:is([type="checkbox"], [type="radio"]):hover:not(:disabled) {
+  border-color: var(--color-blue-600);
+}
+
+input:is([type="checkbox"], [type="radio"]):checked {
+  border-color: var(--color-blue-600);
+  background: var(--color-blue-600);
+}
+
+input[type="checkbox"]:checked::after {
+  content: "";
+  width: 0.3rem;
+  height: 0.55rem;
+  border: solid #fff;
+  border-width: 0 2px 2px 0;
+  transform: translateY(-1px) rotate(45deg);
+}
+
+input[type="radio"]:checked {
+  box-shadow: inset 0 0 0 3px #fff;
+}
+
+input:is([type="checkbox"], [type="radio"]):disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+input[type="number"] {
+  appearance: textfield;
+}
+
+input[type="number"]::-webkit-inner-spin-button,
+input[type="number"]::-webkit-outer-spin-button {
+  appearance: none;
+  margin: 0;
+}
+
 /* The page: default US Letter proportions (816 x 1056 px), overridden by page setup. */
 .doc-page {
   width: 100%;
@@ -81,6 +137,13 @@ body {
 .ProseMirror ul[data-type="taskList"] li {
   display: flex;
   gap: 0.5rem;
+}
+
+/* Centre each checkbox on its first line of text. */
+.ProseMirror ul[data-type="taskList"] li > label {
+  display: flex;
+  align-items: center;
+  height: 1.5em;
 }
 
 .ProseMirror ul[data-type="taskList"] li > div {

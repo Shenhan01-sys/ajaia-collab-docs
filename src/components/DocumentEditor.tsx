@@ -17,6 +17,7 @@ import { isRealtimeEnabled } from "@/lib/collab/flag";
 import { useCollab, type CollabHandle } from "@/lib/collab/useCollab";
 import { COMMENT_ANCHOR_EVENT, CommentAnchors } from "./comments/CommentAnchors";
 import CommentsPanel from "./comments/CommentsPanel";
+import { useConfirm, type ConfirmRequest } from "./ConfirmDialog";
 import { FindReplace, FindReplaceBar } from "./editor-addons/find-replace";
 import { Notice } from "./Notice";
 import { Ruler } from "./editor-addons/ruler/Ruler";
@@ -130,7 +131,12 @@ function DocumentSkeleton() {
 
 type Panel = "comments" | "history" | "outline" | null;
 
-const LEAVE_QUESTION = "You have unsaved changes. Leave anyway?";
+const LEAVE_QUESTION: ConfirmRequest = {
+  title: "Leave this page?",
+  message: "You have unsaved changes. Leaving discards what could not be saved.",
+  confirmLabel: "Leave anyway",
+  cancelLabel: "Stay",
+};
 
 function Workspace({
   doc,
@@ -252,6 +258,9 @@ function Workspace({
     };
   }, [remoteUpdatedAt, editor, saver, doc.id, doc.role, onReload, showServerCopy]);
 
+  const [confirm, confirmDialog] = useConfirm();
+  const askToLeave = useCallback(() => confirm(LEAVE_QUESTION), [confirm]);
+
   useEffect(() => {
     const unregister = registerSaver(saver);
     const onPageHide = () => saver.flushOnExit();
@@ -261,24 +270,41 @@ function Workspace({
     };
     // In-app navigation saves what is pending, so only ask when that cannot work
     // (conflict, refused or failing save).
-    const stay = () => saver.atRisk() && !window.confirm(LEAVE_QUESTION);
+    // The dialog cannot block, so stop the navigation first and repeat it if
+    // the user agrees.
     const onClick = (e: MouseEvent) => {
       if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
       const link = (e.target as Element).closest?.("a[href]") as HTMLAnchorElement | null;
       // Downloads, new tabs and links inside the text do not leave this page.
       if (!link || link.hasAttribute("download") || (link.target && link.target !== "_self")) return;
       if (link.origin !== window.location.origin || link.closest(".ProseMirror")) return;
-      if (stay()) {
-        e.preventDefault();
-        e.stopPropagation();
-      }
+      if (!saver.atRisk()) return;
+      e.preventDefault();
+      e.stopPropagation();
+      void askToLeave().then((leave) => {
+        if (leave) router.push(link.pathname + link.search + link.hash);
+      });
     };
     // Back and Forward: popstate arrives after the router has already left, so
     // cancel the traversal itself. Browsers without the Navigation API skip this.
-    const navigation = (window as Window & { navigation?: EventTarget }).navigation;
+    const navigation = (
+      window as Window & {
+        navigation?: EventTarget & { traverseTo: (key: string) => unknown };
+      }
+    ).navigation;
+    let agreed = false;
     const onNavigate = (e: Event) => {
-      const { navigationType } = e as Event & { navigationType?: string };
-      if (navigationType === "traverse" && e.cancelable && stay()) e.preventDefault();
+      const { navigationType, destination } = e as Event & {
+        navigationType?: string;
+        destination?: { key: string };
+      };
+      if (navigationType !== "traverse" || !e.cancelable || agreed || !saver.atRisk()) return;
+      e.preventDefault();
+      void askToLeave().then((leave) => {
+        if (!leave || !destination) return;
+        agreed = true;
+        navigation?.traverseTo(destination.key);
+      });
     };
     window.addEventListener("pagehide", onPageHide);
     window.addEventListener("beforeunload", onBeforeUnload);
@@ -292,7 +318,7 @@ function Workspace({
       unregister();
       void saver.flush(); // in-app navigation: save what is still pending
     };
-  }, [saver]);
+  }, [saver, askToLeave, router]);
 
   // Who saved the version we collided with, shown in the conflict banner.
   const [theirChange, setTheirChange] = useState<{ who: string; when: string } | null>(null);
@@ -368,7 +394,7 @@ function Workspace({
   }
 
   /** For actions that navigate without a link, such as File > New document. */
-  const mayLeave = () => !saver.atRisk() || window.confirm(LEAVE_QUESTION);
+  const mayLeave = async () => !saver.atRisk() || (await askToLeave());
 
   function download(url: string) {
     // Save pending text first so the file matches what is on screen.
@@ -389,7 +415,7 @@ function Workspace({
   async function makeCopy() {
     setActionError(null);
     if (canEdit && !saver.atRisk()) await saver.flush();
-    if (saver.atRisk() && !window.confirm(LEAVE_QUESTION)) return;
+    if (!(await mayLeave())) return;
     try {
       const copied = await api<DocumentDetail>(`/api/documents/${doc.id}/copy`, {
         method: "POST",
@@ -480,7 +506,9 @@ function Workspace({
             editor={editor}
             role={viewing ? "viewer" : doc.role}
             onNewDocument={() => {
-              if (mayLeave()) void createAndOpen({});
+              void mayLeave().then((leave) => {
+                if (leave) void createAndOpen({});
+              });
             }}
             onMakeCopy={() => void makeCopy()}
             onDownloadMarkdown={downloadMarkdown}
@@ -662,6 +690,8 @@ function Workspace({
       )}
 
       {editor && <StatusBar editor={editor} />}
+
+      {confirmDialog}
 
       {confirmingDelete && (
         <Modal title="Delete document?" onClose={() => setConfirmingDelete(false)}>
