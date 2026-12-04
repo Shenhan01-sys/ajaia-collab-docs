@@ -20,6 +20,8 @@ import { Ruler, type Margins } from "./editor-addons/ruler/Ruler";
 import { EditorMenus } from "./editor/EditorMenus";
 import { EditorToolbar } from "./editor/EditorToolbar";
 import { editorExtensions } from "./editor/extensions";
+import { LastEdit } from "./editor/LastEdit";
+import { useZoom } from "./editor/useZoom";
 import HistoryPanel from "./history/HistoryPanel";
 import OutlinePanel from "./outline/OutlinePanel";
 import PresenceAvatars from "./presence/PresenceAvatars";
@@ -137,6 +139,7 @@ function Workspace({
   const [sharing, setSharing] = useState(false);
   const [panel, setPanel] = useState<Panel>(null);
   const [margins, setMargins] = useState(DEFAULT_MARGINS);
+  const [zoom, setZoom] = useZoom();
 
   // The browser tab carries the document's name.
   useEffect(() => {
@@ -253,7 +256,7 @@ function Workspace({
   }, [saver]);
 
   // Who saved the version we collided with, shown in the conflict banner.
-  const [theirChange, setTheirChange] = useState<string | null>(null);
+  const [theirChange, setTheirChange] = useState<{ who: string; when: string } | null>(null);
   const conflicted = saveState.kind === "conflict";
   useEffect(() => {
     if (!conflicted) return;
@@ -267,15 +270,15 @@ function Workspace({
         if (cancelled) return;
         const author = versions[0]?.author;
         const who = !author
-          ? "someone"
+          ? "Someone else"
           : author.id === currentUser.id
-            ? "you, in another window"
+            ? "You, in another window,"
             : author.name;
         const when = new Date(latest.updatedAt).toLocaleString("en-US", {
           dateStyle: "medium",
           timeStyle: "short",
         });
-        setTheirChange(`Last change by ${who}, ${when}.`);
+        setTheirChange({ who, when });
       })
       .catch(() => {}); // the banner works without this line
     return () => {
@@ -382,6 +385,13 @@ function Workspace({
           />
           <RoleBadge role={doc.role} />
           {canEdit && <SaveIndicator state={saveState} />}
+          <LastEdit
+            documentId={doc.id}
+            canViewHistory={canEdit}
+            currentUserId={currentUser.id}
+            updatedAt={saver.serverUpdatedAt()}
+            onOpen={() => setPanel("history")}
+          />
           <div className="ml-auto flex flex-wrap items-center gap-2 whitespace-nowrap">
             <PresenceAvatars users={presence.active} currentUserId={currentUser.id} />
             <button
@@ -445,6 +455,8 @@ function Workspace({
               editor={editor}
               disabled={!canEdit}
               onComment={() => setPanel("comments")}
+              zoom={zoom}
+              onZoomChange={setZoom}
             />
           </div>
         )}
@@ -472,9 +484,9 @@ function Workspace({
         >
           <p className="min-w-60 flex-1">
             <strong className="block">
-              Someone else edited this document while you were typing.
+              {theirChange?.who ?? "Someone else"} edited this document while you were typing.
             </strong>
-            {theirChange && <span className="block">{theirChange}</span>}
+            {theirChange && <span className="block">Last change: {theirChange.when}.</span>}
             Autosave is paused. Reload latest drops your unsaved changes. Keep my version
             replaces their text and title with what you see here.
           </p>
@@ -502,18 +514,24 @@ function Workspace({
 
       <div className="editor-body relative flex min-h-0 flex-1">
         <div className="editor-canvas min-w-0 flex-1 overflow-auto bg-[#f1f3f4] px-3 py-5">
-          {canEdit && (
-            // Margins are a view setting kept in this browser, not part of the document.
-            <div className="print-hide mb-2 hidden sm:block">
-              <Ruler documentId={doc.id} onChange={setMargins} />
-            </div>
-          )}
-          <div className="doc-page" style={pageMargins(margins)}>
-            {editor ? (
-              <EditorContent editor={editor} />
-            ) : (
-              <p className="p-12 text-sm text-zinc-500">Loading editor…</p>
+          <div
+            className="doc-zoom"
+            data-zoomed={zoom === 100 ? undefined : true}
+            style={{ "--zoom": zoom / 100 } as React.CSSProperties}
+          >
+            {canEdit && (
+              // Margins are a view setting kept in this browser, not part of the document.
+              <div className="print-hide mb-2 hidden sm:block">
+                <Ruler documentId={doc.id} onChange={setMargins} />
+              </div>
             )}
+            <div className="doc-page" style={pageMargins(margins)}>
+              {editor ? (
+                <EditorContent editor={editor} />
+              ) : (
+                <p className="p-12 text-sm text-zinc-500">Loading editor…</p>
+              )}
+            </div>
           </div>
         </div>
         {/* Kept mounted while closed so quoted comments stay highlighted in the text. */}

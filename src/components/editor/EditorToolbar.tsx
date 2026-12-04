@@ -21,6 +21,7 @@ import {
 import { InsertImageButton } from "../editor-addons/image/InsertImageButton";
 import { LineHeightButton } from "../editor-addons/line-height/LineHeightButton";
 import { InsertTableButton, TableBar } from "./TableTools";
+import { ZOOM_LEVELS } from "./useZoom";
 import "@/components/tiptap-styles/_variables.scss";
 import "@/components/tiptap-styles/_keyframe-animations.scss";
 
@@ -55,10 +56,14 @@ export function EditorToolbar({
   editor,
   disabled,
   onComment,
+  zoom,
+  onZoomChange,
 }: {
   editor: Editor;
   disabled: boolean;
   onComment: () => void;
+  zoom: number;
+  onZoomChange: (zoom: number) => void;
 }) {
   const context = useMemo(() => ({ editor }), [editor]);
   const linkButton = useRef<HTMLButtonElement>(null);
@@ -107,6 +112,21 @@ export function EditorToolbar({
         // One scrollable row on phones, wrapping rows on wider screens.
         className="flex items-center gap-0.5 overflow-x-auto rounded-3xl bg-[#edf2fa] px-3 py-1 md:flex-wrap [&_button]:shrink-0 [&_select]:shrink-0"
       >
+        {/* A view setting, so it stays usable for viewers. */}
+        <select
+          aria-label="Zoom"
+          title="Zoom"
+          className={`${selectClass} w-[4.5rem]`}
+          value={zoom}
+          onChange={(e) => onZoomChange(Number(e.target.value))}
+        >
+          {ZOOM_LEVELS.map((level) => (
+            <option key={level} value={level}>
+              {level}%
+            </option>
+          ))}
+        </select>
+        <Divider />
         {/* A disabled fieldset switches off every control for viewers. */}
         <fieldset disabled={disabled} className="contents">
           <UndoRedoButton action="undo" />
@@ -174,6 +194,8 @@ export function EditorToolbar({
           <MarkButton type="italic" />
           <MarkButton type="underline" />
           <MarkButton type="strike" />
+          <MarkButton type="superscript" />
+          <MarkButton type="subscript" />
           <TextColor editor={editor} color={state.color} />
           <ColorHighlightPopover useColorValue />
           <LinkPopover ref={linkButton} tooltip="Link" shortcutKeys="mod+k" />

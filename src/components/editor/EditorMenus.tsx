@@ -28,6 +28,7 @@ const SHORTCUTS: [string, string][] = [
   ["Underline", "Ctrl/⌘ + U"],
   ["Strikethrough", "Ctrl/⌘ + Shift + S"],
   ["Highlight", "Ctrl/⌘ + Shift + H"],
+  ["Superscript / Subscript", "Ctrl/⌘ + . / Ctrl/⌘ + ,"],
   ["Insert or edit link", "Ctrl/⌘ + K"],
   ["Normal text", "Ctrl/⌘ + Alt + 0"],
   ["Heading 1, 2, 3", "Ctrl/⌘ + Alt + 1, 2, 3"],
@@ -62,7 +63,12 @@ export function EditorMenus(props: EditorMenusProps) {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
-  const chain = () => editor.chain().focus();
+  // Focus the text at once: TipTap's own focus() waits for a frame, and keys
+  // pressed in between would still go to the menu bar.
+  const chain = () => {
+    editor.view.focus();
+    return editor.chain().focus();
+  };
   /** An item that edits the document. */
   const edit = (label: string, run: () => void, shortcut?: string): MenuItem => ({
     label,
@@ -139,6 +145,8 @@ export function EditorMenus(props: EditorMenusProps) {
         ),
         edit("Checklist", () => chain().toggleTaskList().run()),
         edit("Horizontal line", () => chain().setHorizontalRule().run()),
+        edit("Page break", () => chain().insertPageBreak().run()),
+        edit("Table of contents", () => chain().insertTableOfContents().run()),
         "separator",
         { label: "Comment", onSelect: props.onComment },
       ],
@@ -155,6 +163,8 @@ export function EditorMenus(props: EditorMenusProps) {
         edit("Italic", () => chain().toggleItalic().run(), "Ctrl/⌘ I"),
         edit("Underline", () => chain().toggleUnderline().run(), "Ctrl/⌘ U"),
         edit("Strikethrough", () => chain().toggleStrike().run()),
+        edit("Superscript", () => chain().toggleSuperscript().run(), "Ctrl/⌘ ."),
+        edit("Subscript", () => chain().toggleSubscript().run(), "Ctrl/⌘ ,"),
         "separator",
         edit("Align left", () => chain().setTextAlign("left").run()),
         edit("Align center", () => chain().setTextAlign("center").run()),

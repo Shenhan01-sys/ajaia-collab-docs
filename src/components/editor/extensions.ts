@@ -3,12 +3,15 @@
 import Highlight from "@tiptap/extension-highlight";
 import Image from "@tiptap/extension-image";
 import { TaskItem, TaskList } from "@tiptap/extension-list";
+import Subscript from "@tiptap/extension-subscript";
+import Superscript from "@tiptap/extension-superscript";
 import { TableKit } from "@tiptap/extension-table";
 import TextAlign from "@tiptap/extension-text-align";
 import { TextStyleKit } from "@tiptap/extension-text-style";
 import { CharacterCount, Selection } from "@tiptap/extensions";
 import StarterKit from "@tiptap/starter-kit";
 import { LineHeight } from "../editor-addons/line-height";
+import { HeadingAnchor, PageBreak, TableOfContents } from "./blocks";
 
 export function editorExtensions({ canEdit }: { canEdit: boolean }) {
   return [
@@ -25,6 +28,12 @@ export function editorExtensions({ canEdit }: { canEdit: boolean }) {
     TableKit,
     Image,
     LineHeight,
+    // A character is raised or lowered, never both.
+    Superscript.extend({ excludes: "superscript subscript" }),
+    Subscript.extend({ excludes: "superscript subscript" }),
+    PageBreak,
+    HeadingAnchor,
+    TableOfContents,
     CharacterCount,
     // Keeps the selection visible while a toolbar popover has the focus.
     Selection,

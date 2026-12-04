@@ -179,8 +179,114 @@ body {
   background: var(--color-blue-100);
 }
 
+.ProseMirror div[data-page-break] {
+  position: relative;
+  text-align: center;
+  color: var(--color-zinc-500);
+  font-size: 0.75rem;
+  user-select: none;
+}
+
+.ProseMirror div[data-page-break]::before {
+  content: "";
+  position: absolute;
+  inset: 50% 0 auto;
+  border-top: 1px dashed var(--color-zinc-400);
+}
+
+.ProseMirror div[data-page-break]::after {
+  content: "Page break";
+  position: relative;
+  background: #fff;
+  padding: 0 0.75rem;
+}
+
+.ProseMirror div[data-page-break].ProseMirror-selectednode {
+  color: var(--color-blue-600);
+}
+
+.ProseMirror div[data-toc] {
+  position: relative;
+  border: 1px solid var(--color-zinc-200);
+  border-radius: 4px;
+  padding: 0.5rem 5rem 0.5rem 0.75rem;
+}
+
+.ProseMirror div[data-toc].ProseMirror-selectednode {
+  border-color: var(--color-blue-600);
+}
+
+.ProseMirror div[data-toc] ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.ProseMirror div[data-toc] li[data-level="2"] {
+  padding-left: 1.5rem;
+}
+
+.ProseMirror div[data-toc] li[data-level="3"] {
+  padding-left: 3rem;
+}
+
+.ProseMirror div[data-toc] a {
+  cursor: pointer;
+}
+
+.toc-update {
+  position: absolute;
+  top: 0.35rem;
+  right: 0.5rem;
+  border-radius: 4px;
+  padding: 0.1rem 0.5rem;
+  color: var(--color-blue-700);
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+
+.toc-update:hover {
+  background: var(--color-zinc-100);
+}
+
+.toc-empty {
+  color: var(--color-zinc-500);
+}
+
+/*
+ * Zoomed pages keep their paper width and scale as a whole; phones stay fluid
+ * so only the text size changes.
+ */
+.doc-zoom[data-zoomed] {
+  zoom: var(--zoom);
+}
+
+@media (min-width: 640px) {
+  .doc-zoom[data-zoomed] {
+    width: 816px;
+    margin-inline: auto;
+  }
+}
+
 /* "Download as PDF": print only the page itself. */
 @media print {
+  .doc-zoom[data-zoomed] {
+    zoom: 1;
+    width: auto;
+  }
+
+  .ProseMirror div[data-page-break] {
+    break-after: page;
+    height: 0;
+    margin: 0;
+    visibility: hidden;
+  }
+
+  .ProseMirror div[data-toc] {
+    border: 0;
+    padding: 0;
+  }
+
   @page {
     size: letter;
     margin: 1in;
