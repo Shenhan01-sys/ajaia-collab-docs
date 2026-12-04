@@ -40,6 +40,35 @@ export interface ApiError {
   error: string; // human-readable, safe to show in the UI
 }
 
+/** GET/POST /api/documents/:id/comments. Anyone who can read may comment. */
+export interface CommentEntry {
+  id: string;
+  author: User;
+  quote: string; // selected text the comment refers to ("" = whole document)
+  body: string;
+  resolved: boolean;
+  createdAt: string;
+}
+
+/** GET /api/documents/:id/versions (newest first). */
+export interface VersionSummary {
+  id: string;
+  author: User; // who saved this state
+  title: string;
+  createdAt: string;
+}
+
+export interface VersionDetail extends VersionSummary {
+  content: string;
+}
+
+/** POST /api/documents/:id/presence (heartbeat). */
+export interface PresenceResponse {
+  active: User[]; // users seen on this document in the last 20 s, caller included
+  updatedAt: string; // current document updatedAt, to detect remote edits
+}
+
+export const MAX_COMMENT_LENGTH = 2000;
 export const MAX_TITLE_LENGTH = 200;
 export const MAX_CONTENT_BYTES = 1_000_000; // 1 MB of HTML
 export const MAX_UPLOAD_BYTES = 2 * 1024 * 1024; // 2 MB

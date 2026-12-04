@@ -53,6 +53,31 @@ const SCHEMA = [
      PRIMARY KEY (document_id, user_id)
    )`,
   `CREATE INDEX IF NOT EXISTS idx_shares_user ON shares(user_id)`,
+  `CREATE TABLE IF NOT EXISTS comments (
+     id TEXT PRIMARY KEY,
+     document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+     user_id TEXT NOT NULL REFERENCES users(id),
+     quote TEXT NOT NULL DEFAULT '',
+     body TEXT NOT NULL,
+     resolved INTEGER NOT NULL DEFAULT 0,
+     created_at TEXT NOT NULL
+   )`,
+  `CREATE INDEX IF NOT EXISTS idx_comments_document ON comments(document_id)`,
+  `CREATE TABLE IF NOT EXISTS versions (
+     id TEXT PRIMARY KEY,
+     document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+     user_id TEXT NOT NULL REFERENCES users(id),
+     title TEXT NOT NULL,
+     content TEXT NOT NULL,
+     created_at TEXT NOT NULL
+   )`,
+  `CREATE INDEX IF NOT EXISTS idx_versions_document ON versions(document_id)`,
+  `CREATE TABLE IF NOT EXISTS presence (
+     document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+     user_id TEXT NOT NULL REFERENCES users(id),
+     last_seen TEXT NOT NULL,
+     PRIMARY KEY (document_id, user_id)
+   )`,
 ];
 
 const norm = (s: DbStatement | string): DbStatement =>
