@@ -32,31 +32,53 @@ export function DocumentList() {
   const [busy, setBusy] = useState<"create" | "upload" | "delete" | null>(null);
   const [toDelete, setToDelete] = useState<DocumentSummary | null>(null);
   const [search, setSearch] = useState("");
+  const [appliedSearch, setAppliedSearch] = useState("");
+  const [searching, setSearching] = useState(false);
+  const searchSeq = useRef(0);
+  const firstLoad = useRef(true);
   const [ownership, setOwnership] = useState("anyone");
   const [sort, setSort] = useState("modified");
   const [view, setView] = useState<"all" | "starred" | "trash">("all");
   const [starredIds, setStarredIds] = useState<string[]>([]);
 
-  const load = useCallback(
-    () =>
-      Promise.all([
-        api<DocumentListResponse>("/api/documents"),
+  const fetchDocs = useCallback(
+    (query: string) => {
+      const q = query.trim();
+      const seq = ++searchSeq.current;
+      if (q) setSearching(true);
+      const docsUrl = q ? `/api/documents?q=${encodeURIComponent(q)}` : "/api/documents";
+      return Promise.all([
+        api<DocumentListResponse>(docsUrl),
         api<{ documentIds: string[] }>("/api/stars").catch(() => ({ documentIds: [] })),
       ])
         .then(([docs, stars]) => {
+          if (seq !== searchSeq.current) return;
           setData(docs);
           setStarredIds(stars.documentIds);
+          setAppliedSearch(q);
         })
         .catch((e) => {
+          if (seq !== searchSeq.current) return;
           if (e instanceof ApiRequestError && e.status === 401) router.replace("/");
           else setError(errorMessage(e));
-        }),
+        })
+        .finally(() => {
+          if (seq === searchSeq.current) setSearching(false);
+        });
+    },
     [router],
   );
 
+  const load = useCallback(() => fetchDocs(search), [fetchDocs, search]);
+
   useEffect(() => {
-    void load();
-  }, [load]);
+    const delay = firstLoad.current ? 0 : 180;
+    firstLoad.current = false;
+    const timer = window.setTimeout(() => {
+      void fetchDocs(search);
+    }, delay);
+    return () => window.clearTimeout(timer);
+  }, [search, fetchDocs]);
 
   async function createDocument(template: DocumentTemplate) {
     setBusy("create");
@@ -232,7 +254,16 @@ export function DocumentList() {
               </div>
               {view !== "trash" && (
                 <div className="flex flex-wrap items-end gap-3">
-                  <label className="text-xs font-medium text-zinc-600">Search<input type="search" value={search} onChange={e => setSearch(e.target.value)} placeholder="Search titles" className="mt-1 block w-full rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 sm:w-44" /></label>
+                  <label className="text-xs font-medium text-zinc-600">
+                    Search{searching ? " (searching…)" : ""}
+                    <input
+                      type="search"
+                      value={search}
+                      onChange={e => setSearch(e.target.value)}
+                      placeholder="Search titles and content"
+                      className="mt-1 block w-full rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 sm:w-52"
+                    />
+                  </label>
                   <label className="text-xs font-medium text-zinc-600">Owner<select value={ownership} onChange={e => setOwnership(e.target.value)} className="mt-1 block rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900"><option value="anyone">Owned by anyone</option><option value="owned">Owned by me</option><option value="shared">Shared with me</option></select></label>
                   <label className="text-xs font-medium text-zinc-600">Sort by<select value={sort} onChange={e => setSort(e.target.value)} className="mt-1 block rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900"><option value="modified">Last modified</option><option value="title">Title A–Z</option></select></label>
                 </div>
@@ -247,8 +278,13 @@ export function DocumentList() {
                     title="Owned by me"
                     documents={data.owned
                       .filter((doc) => view !== "starred" || starredIds.includes(doc.id))
-                      .filter((doc) => doc.title.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()))
+                      .filter((doc) => {
+                        const q = search.trim().toLocaleLowerCase();
+                        if (!q || appliedSearch === search.trim()) return true;
+                        return doc.title.toLocaleLowerCase().includes(q) || (doc.snippet?.toLocaleLowerCase().includes(q) ?? false);
+                      })
                       .sort((a, b) => (sort === "title" ? a.title.localeCompare(b.title) : Date.parse(b.updatedAt) - Date.parse(a.updatedAt)))}
+                    searchQuery={appliedSearch}
                     starredIds={starredIds}
                     onToggleStar={(doc) => void toggleStar(doc)}
                     onDelete={setToDelete}
@@ -260,8 +296,13 @@ export function DocumentList() {
                     title="Shared with me"
                     documents={data.shared
                       .filter((doc) => view !== "starred" || starredIds.includes(doc.id))
-                      .filter((doc) => doc.title.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()))
+                      .filter((doc) => {
+                        const q = search.trim().toLocaleLowerCase();
+                        if (!q || appliedSearch === search.trim()) return true;
+                        return doc.title.toLocaleLowerCase().includes(q) || (doc.snippet?.toLocaleLowerCase().includes(q) ?? false);
+                      })
                       .sort((a, b) => (sort === "title" ? a.title.localeCompare(b.title) : Date.parse(b.updatedAt) - Date.parse(a.updatedAt)))}
+                    searchQuery={appliedSearch}
                     starredIds={starredIds}
                     onToggleStar={(doc) => void toggleStar(doc)}
                     onDelete={setToDelete}
@@ -298,9 +339,38 @@ export function DocumentList() {
   );
 }
 
-function Section({ title, documents, starredIds, onToggleStar, onDelete, emptyMessage }: {
+function highlightSnippet(text: string, query: string) {
+  const q = query.trim();
+  if (!q) return text;
+  const lower = text.toLocaleLowerCase();
+  const qLower = q.toLocaleLowerCase();
+  const parts: Array<{ value: string; match: boolean }> = [];
+  let pos = 0;
+  while (pos < text.length) {
+    const idx = lower.indexOf(qLower, pos);
+    if (idx === -1) {
+      parts.push({ value: text.slice(pos), match: false });
+      break;
+    }
+    if (idx > pos) parts.push({ value: text.slice(pos, idx), match: false });
+    parts.push({ value: text.slice(idx, idx + q.length), match: true });
+    pos = idx + q.length;
+  }
+  return parts.map((p, i) =>
+    p.match ? (
+      <mark key={i} className="rounded bg-yellow-200 px-0.5 text-zinc-900">
+        {p.value}
+      </mark>
+    ) : (
+      <span key={i}>{p.value}</span>
+    ),
+  );
+}
+
+function Section({ title, documents, searchQuery, starredIds, onToggleStar, onDelete, emptyMessage }: {
   title: string;
   documents: DocumentSummary[];
+  searchQuery: string;
   starredIds: string[];
   onToggleStar: (doc: DocumentSummary) => void;
   onDelete: (doc: DocumentSummary) => void;
@@ -344,6 +414,11 @@ function Section({ title, documents, starredIds, onToggleStar, onDelete, emptyMe
                     Updated {formatDate(doc.updatedAt)}
                     {doc.role !== "owner" && ` · Shared by ${doc.owner.name}`}
                   </span>
+                  {doc.snippet && (
+                    <span className="mt-1 block truncate text-xs text-zinc-600">
+                      {highlightSnippet(doc.snippet, searchQuery)}
+                    </span>
+                  )}
                 </Link>
                 <span className="w-20 shrink-0 truncate text-sm text-zinc-600 sm:w-28" aria-label={`Owner: ${doc.role === "owner" ? "me" : doc.owner.name}`}>{doc.role === "owner" ? "me" : doc.owner.name}</span>
                 {doc.role === "owner" && (

@@ -63,6 +63,16 @@ const SCHEMA = [
      created_at TEXT NOT NULL
    )`,
   `CREATE INDEX IF NOT EXISTS idx_comments_document ON comments(document_id)`,
+  `CREATE TABLE IF NOT EXISTS comment_replies (
+     id TEXT PRIMARY KEY,
+     comment_id TEXT NOT NULL REFERENCES comments(id) ON DELETE CASCADE,
+     document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+     user_id TEXT NOT NULL REFERENCES users(id),
+     body TEXT NOT NULL,
+     created_at TEXT NOT NULL
+   )`,
+  `CREATE INDEX IF NOT EXISTS idx_comment_replies_comment ON comment_replies(comment_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_comment_replies_document ON comment_replies(document_id)`,
   `CREATE TABLE IF NOT EXISTS versions (
      id TEXT PRIMARY KEY,
      document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,

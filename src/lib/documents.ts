@@ -99,7 +99,7 @@ const userFrom = (r: Row, prefix: string): User => ({
 
 const OWNER_COLS = `o.id AS owner_id, o.email AS owner_email, o.name AS owner_name`;
 
-function summaryFrom(r: Row, role: Role, via?: "link"): DocumentSummary {
+function summaryFrom(r: Row, role: Role, via?: "link", snippet?: string): DocumentSummary {
   return {
     id: str(r.id),
     title: str(r.title),
@@ -107,7 +107,52 @@ function summaryFrom(r: Row, role: Role, via?: "link"): DocumentSummary {
     owner: userFrom(r, "owner"),
     role,
     ...(via ? { via } : {}),
+    ...(snippet ? { snippet } : {}),
   };
+}
+
+const ENTITY_MAP: Record<string, string> = {
+  nbsp: " ",
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+};
+
+/** Converts stored TipTap HTML into searchable plain text without leaking markup or attributes. */
+export function extractPlainText(html: string): string {
+  if (!html) return "";
+  const spaced = html
+    .replace(/<\/(?:p|div|h[1-6]|li|tr|blockquote|pre|section|article)\b[^>]*>/gi, " ")
+    .replace(/<(?:br|hr)\b[^>]*\/?>/gi, " ")
+    .replace(/<[^>]*>/g, "");
+  const decoded = spaced.replace(/&(#x[0-9a-fA-F]+|#[0-9]+|[a-zA-Z]+);/g, (whole, body: string) => {
+    if (body[0] === "#") {
+      const code = body[1] === "x" || body[1] === "X" ? parseInt(body.slice(2), 16) : parseInt(body.slice(1), 10);
+      try {
+        return Number.isFinite(code) ? String.fromCodePoint(code) : whole;
+      } catch {
+        return whole;
+      }
+    }
+    return ENTITY_MAP[body.toLowerCase()] ?? whole;
+  });
+  return decoded.replace(/\s+/g, " ").trim();
+}
+
+/** Builds a short plain-text excerpt around the first case-insensitive match of query. */
+export function buildSnippet(plainText: string, query: string, maxLength = 140): string | undefined {
+  const q = query.trim();
+  if (!q || !plainText) return undefined;
+  const idx = plainText.toLocaleLowerCase().indexOf(q.toLocaleLowerCase());
+  if (idx === -1) return undefined;
+  const half = Math.max(20, Math.floor((maxLength - q.length) / 2));
+  const start = Math.max(0, idx - half);
+  const end = Math.min(plainText.length, idx + q.length + half);
+  const prefix = start > 0 ? "…" : "";
+  const suffix = end < plainText.length ? "…" : "";
+  return `${prefix}${plainText.slice(start, end).trim()}${suffix}`;
 }
 
 async function loadShares(documentId: string): Promise<ShareEntry[]> {
@@ -187,10 +232,12 @@ async function detail(row: Row, role: Role): Promise<DocumentDetail> {
 
 // ---------- documents ----------
 
-export async function listDocuments(user: User): Promise<DocumentListResponse> {
+export async function listDocuments(user: User, query?: string): Promise<DocumentListResponse> {
   const db = await getDb();
+  const q = query?.trim() ?? "";
+  const contentCol = q ? ", d.content" : "";
   const owned = await db.execute({
-    sql: `SELECT d.id, d.title, d.updated_at, ${OWNER_COLS}
+    sql: `SELECT d.id, d.title, d.updated_at${contentCol}, ${OWNER_COLS}
           FROM documents d JOIN users o ON o.id = d.owner_id
           WHERE d.owner_id = ?
             AND NOT EXISTS (SELECT 1 FROM trash t WHERE t.document_id = d.id)
@@ -199,7 +246,7 @@ export async function listDocuments(user: User): Promise<DocumentListResponse> {
   });
   // Explicit shares, with the role raised when the link gives more than the share.
   const shared = await db.execute({
-    sql: `SELECT d.id, d.title, d.updated_at, ${OWNER_COLS},
+    sql: `SELECT d.id, d.title, d.updated_at${contentCol}, ${OWNER_COLS},
                  CASE WHEN s.role = 'editor' OR l.role = 'editor' THEN 'editor' ELSE 'viewer' END AS eff_role
           FROM shares s
           JOIN documents d ON d.id = s.document_id
@@ -211,7 +258,7 @@ export async function listDocuments(user: User): Promise<DocumentListResponse> {
   });
   // Documents opened through a link that is still on, without an explicit share.
   const viaLink = await db.execute({
-    sql: `SELECT d.id, d.title, d.updated_at, ${OWNER_COLS}, l.role AS eff_role
+    sql: `SELECT d.id, d.title, d.updated_at${contentCol}, ${OWNER_COLS}, l.role AS eff_role
           FROM link_visits v
           JOIN link_access l ON l.document_id = v.document_id
           JOIN documents d ON d.id = v.document_id
@@ -221,12 +268,26 @@ export async function listDocuments(user: User): Promise<DocumentListResponse> {
             AND NOT EXISTS (SELECT 1 FROM trash t WHERE t.document_id = d.id)`,
     args: [user.id, user.id],
   });
+
+  const filterMatch = (r: Row, role: Role, via?: "link"): DocumentSummary | null => {
+    if (!q) return summaryFrom(r, role, via);
+    const titleMatches = str(r.title).toLocaleLowerCase().includes(q.toLocaleLowerCase());
+    const snippet = buildSnippet(extractPlainText(str(r.content)), q);
+    if (!titleMatches && !snippet) return null;
+    return summaryFrom(r, role, via, snippet);
+  };
+
+  const ownedRows = owned.rows
+    .map((r) => filterMatch(r, "owner"))
+    .filter((d): d is DocumentSummary => d !== null);
   const sharedRows = [
-    ...shared.rows.map((r) => summaryFrom(r, str(r.eff_role) as ShareRole)),
-    ...viaLink.rows.map((r) => summaryFrom(r, str(r.eff_role) as ShareRole, "link")),
-  ].sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : 0));
+    ...shared.rows.map((r) => filterMatch(r, str(r.eff_role) as ShareRole)),
+    ...viaLink.rows.map((r) => filterMatch(r, str(r.eff_role) as ShareRole, "link")),
+  ]
+    .filter((d): d is DocumentSummary => d !== null)
+    .sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : 0));
   return {
-    owned: owned.rows.map((r) => summaryFrom(r, "owner")),
+    owned: ownedRows,
     shared: sharedRows,
   };
 }
@@ -355,6 +416,7 @@ export async function deleteDocument(
       { sql: "DELETE FROM link_access WHERE document_id = ?", args: [id] },
       { sql: "DELETE FROM link_visits WHERE document_id = ?", args: [id] },
       { sql: "DELETE FROM page_settings WHERE document_id = ?", args: [id] },
+      { sql: "DELETE FROM comment_replies WHERE document_id = ?", args: [id] },
       { sql: "DELETE FROM comments WHERE document_id = ?", args: [id] },
       { sql: "DELETE FROM versions WHERE document_id = ?", args: [id] },
       { sql: "DELETE FROM yjs_updates WHERE document_id = ?", args: [id] },

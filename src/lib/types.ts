@@ -18,6 +18,8 @@ export interface DocumentSummary {
   role: Role; // caller's role on this document
   /** Set for a document that is in the list only because the caller opened its link. */
   via?: "link";
+  /** Plain-text excerpt around a content match when searching with ?q=... */
+  snippet?: string;
 }
 
 /**
@@ -51,6 +53,15 @@ export interface ApiError {
   error: string; // human-readable, safe to show in the UI
 }
 
+/** Threaded reply on a document comment. */
+export interface CommentReply {
+  id: string;
+  commentId: string;
+  author: User;
+  body: string;
+  createdAt: string;
+}
+
 /** GET/POST /api/documents/:id/comments. Anyone who can read may comment. */
 export interface CommentEntry {
   id: string;
@@ -59,6 +70,7 @@ export interface CommentEntry {
   body: string;
   resolved: boolean;
   createdAt: string;
+  replies: CommentReply[];
 }
 
 /** GET /api/documents/:id/versions (newest first). */

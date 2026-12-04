@@ -4,10 +4,11 @@ import { handle, requireUser } from "@/lib/http";
 
 export const dynamic = "force-dynamic";
 
-export function GET() {
+export function GET(req: Request) {
   return handle(async () => {
     const user = await requireUser();
-    return NextResponse.json(await listDocuments(user));
+    const q = new URL(req.url).searchParams.get("q") ?? undefined;
+    return NextResponse.json(await listDocuments(user, q));
   });
 }
 
