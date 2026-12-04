@@ -29,6 +29,12 @@ export class ForbiddenError extends HttpError {
   }
 }
 
+export class ConflictError extends HttpError {
+  constructor(message = "The document changed since you loaded it") {
+    super(409, message);
+  }
+}
+
 export class BadRequestError extends HttpError {
   constructor(message = "Invalid request") {
     super(400, message);

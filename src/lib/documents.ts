@@ -4,6 +4,7 @@ import { z } from "zod";
 import { getDb, newId, nowIso } from "./db";
 import {
   BadRequestError,
+  ConflictError,
   ForbiddenError,
   HttpError,
   NotFoundError,
@@ -54,7 +55,14 @@ export const createDocumentSchema = z.object({
 });
 
 export const updateDocumentSchema = z
-  .object({ title: titleSchema.optional(), content: contentSchema.optional() })
+  .object({
+    title: titleSchema.optional(),
+    content: contentSchema.optional(),
+    // Optimistic concurrency: the updatedAt the client last saw. When it no
+    // longer matches, the save is refused with 409 instead of silently
+    // overwriting someone else's edit.
+    baseUpdatedAt: z.string().max(40).optional(),
+  })
   .refine((v) => v.title !== undefined || v.content !== undefined, {
     message: "Provide a title or content to update",
   });
@@ -193,7 +201,7 @@ export async function createDocument(
 export async function updateDocument(
   user: User,
   id: string,
-  patch: { title?: string; content?: string },
+  patch: { title?: string; content?: string; baseUpdatedAt?: string },
 ): Promise<DocumentDetail> {
   const parsed = updateDocumentSchema.safeParse(patch);
   if (!parsed.success) throw new BadRequestError(parsed.error.issues[0].message);
@@ -202,11 +210,24 @@ export async function updateDocument(
 
   const title = parsed.data.title ?? str(row.title);
   const content = parsed.data.content ?? str(row.content);
+  const base = parsed.data.baseUpdatedAt;
   const db = await getDb();
-  await db.execute({
-    sql: "UPDATE documents SET title = ?, content = ?, updated_at = ? WHERE id = ?",
-    args: [title, content, nowIso(), id],
-  });
+  const res = await db.execute(
+    base
+      ? {
+          sql: "UPDATE documents SET title = ?, content = ?, updated_at = ? WHERE id = ? AND updated_at = ?",
+          args: [title, content, nowIso(), id, base],
+        }
+      : {
+          sql: "UPDATE documents SET title = ?, content = ?, updated_at = ? WHERE id = ?",
+          args: [title, content, nowIso(), id],
+        },
+  );
+  if (base && res.rowsAffected === 0) {
+    throw new ConflictError(
+      "This document was changed by someone else. Reload to get the latest version.",
+    );
+  }
   const updated = await getDocument(user, id);
   if (!updated) throw new NotFoundError();
   return updated;
