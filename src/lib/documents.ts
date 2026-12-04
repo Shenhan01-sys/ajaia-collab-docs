@@ -17,6 +17,7 @@ import {
   type DocumentDetail,
   type DocumentListResponse,
   type DocumentSummary,
+  type GeneralAccess,
   type Role,
   type ShareEntry,
   type ShareRole,
@@ -73,6 +74,12 @@ export const updateDocumentSchema = z
     message: "Provide a title or content to update",
   });
 
+export const generalAccessSchema = z.object({
+  access: z.enum(["restricted", "viewer", "editor"], {
+    error: 'Access must be "restricted", "viewer" or "editor"',
+  }),
+});
+
 export const shareBodySchema = z.object({
   email: emailSchema,
   role: shareRoleSchema,
@@ -126,7 +133,8 @@ async function load(user: User, id: string): Promise<Loaded | null> {
   const db = await getDb();
   const res = await db.execute({
     sql: `SELECT d.*, ${OWNER_COLS},
-                 (SELECT role FROM shares WHERE document_id = d.id AND user_id = ?) AS share_role
+                 (SELECT role FROM shares WHERE document_id = d.id AND user_id = ?) AS share_role,
+                 (SELECT role FROM link_access WHERE document_id = d.id) AS link_role
           FROM documents d JOIN users o ON o.id = d.owner_id
           WHERE d.id = ?`,
     args: [user.id, id],
@@ -134,7 +142,8 @@ async function load(user: User, id: string): Promise<Loaded | null> {
   const row = res.rows[0] as Row | undefined;
   if (!row) return null;
   const shareRole = row.share_role == null ? null : (str(row.share_role) as ShareRole);
-  const role = resolveRole(user.id, { ownerId: str(row.owner_id) }, shareRole);
+  const linkRole = row.link_role == null ? null : (str(row.link_role) as ShareRole);
+  const role = resolveRole(user.id, { ownerId: str(row.owner_id) }, shareRole, linkRole);
   return { row, role };
 }
 
@@ -145,12 +154,20 @@ async function loadReadable(user: User, id: string): Promise<{ row: Row; role: R
   return { row: loaded.row, role: loaded.role as Role };
 }
 
+/** The link is why this caller has the role they have: no explicit share, or the link role is higher. */
+function viaLink(row: Row, role: Role): boolean {
+  if (role === "owner" || row.link_role == null) return false;
+  return row.share_role == null || (str(row.link_role) === "editor" && str(row.share_role) !== "editor");
+}
+
 async function detail(row: Row, role: Role): Promise<DocumentDetail> {
   return {
     ...summaryFrom(row, role),
     content: str(row.content),
     createdAt: str(row.created_at),
     shares: canManage(role) ? await loadShares(str(row.id)) : [],
+    generalAccess: row.link_role == null ? "restricted" : (str(row.link_role) as GeneralAccess),
+    viaLink: viaLink(row, role),
   };
 }
 
@@ -254,6 +271,7 @@ export async function deleteDocument(user: User, id: string): Promise<void> {
   await db.batch(
     [
       { sql: "DELETE FROM shares WHERE document_id = ?", args: [id] },
+      { sql: "DELETE FROM link_access WHERE document_id = ?", args: [id] },
       { sql: "DELETE FROM documents WHERE id = ?", args: [id] },
     ],
     "write",
@@ -289,6 +307,31 @@ export async function upsertShare(
     args: [id, targetId, parsed.data.role, nowIso()],
   });
   return loadShares(id);
+}
+
+/** Sets who can open the document with the link. Owner only; "restricted" removes the row. */
+export async function setGeneralAccess(
+  user: User,
+  id: string,
+  access: GeneralAccess,
+): Promise<DocumentDetail> {
+  const parsed = generalAccessSchema.safeParse({ access });
+  if (!parsed.success) throw new BadRequestError(parsed.error.issues[0].message);
+  const { role } = await loadReadable(user, id);
+  if (!canManage(role)) throw new ForbiddenError("Only the owner can change general access");
+  const db = await getDb();
+  if (parsed.data.access === "restricted") {
+    await db.execute({ sql: "DELETE FROM link_access WHERE document_id = ?", args: [id] });
+  } else {
+    await db.execute({
+      sql: `INSERT INTO link_access (document_id, role, updated_at) VALUES (?, ?, ?)
+            ON CONFLICT(document_id) DO UPDATE SET role = excluded.role, updated_at = excluded.updated_at`,
+      args: [id, parsed.data.access, nowIso()],
+    });
+  }
+  const updated = await getDocument(user, id);
+  if (!updated) throw new NotFoundError();
+  return updated;
 }
 
 export async function removeShare(

@@ -85,6 +85,28 @@ check "bob can now edit" 200 bob PATCH "/api/documents/$ID" '{"content":"<p>bob 
 check "revoke bob" 200 alice DELETE "/api/documents/$ID/shares/u_bob"
 check "bob lost access (404)" 404 bob GET "/api/documents/$ID"
 
+echo "== general access (link) =="
+check "document starts restricted" 200 alice GET "/api/documents/$ID"
+[ "$(json "d['generalAccess']")" = "restricted" ] && echo "ok   generalAccess is restricted by default" || { FAIL=$((FAIL+1)); echo "FAIL default generalAccess"; }
+check "carol without link: 404" 404 carol GET "/api/documents/$ID"
+check "access without login" 401 - PUT "/api/documents/$ID/access" '{"access":"viewer"}'
+check "bad access value" 400 alice PUT "/api/documents/$ID/access" '{"access":"admin"}'
+check "non-owner cannot change access" 404 carol PUT "/api/documents/$ID/access" '{"access":"viewer"}'
+check "owner sets link to viewer" 200 alice PUT "/api/documents/$ID/access" '{"access":"viewer"}'
+[ "$(json "d['generalAccess']")" = "viewer" ] && echo "ok   response carries generalAccess" || { FAIL=$((FAIL+1)); echo "FAIL generalAccess in response"; }
+check "carol reads through the link" 200 carol GET "/api/documents/$ID"
+[ "$(json "d['role'] + ' ' + str(d['viaLink'])")" = "viewer True" ] && echo "ok   carol is viewer via link" || { FAIL=$((FAIL+1)); echo "FAIL carol role: $(head -c 120 "$TMP/body")"; }
+check "link viewer cannot write" 403 carol PATCH "/api/documents/$ID" '{"content":"<p>nope</p>"}'
+check "link viewer cannot change access" 403 carol PUT "/api/documents/$ID/access" '{"access":"editor"}'
+check "link viewer can export" 200 carol GET "/api/documents/$ID/export"
+check "owner sets link to editor" 200 alice PUT "/api/documents/$ID/access" '{"access":"editor"}'
+check "link editor can write" 200 carol PATCH "/api/documents/$ID" '{"content":"<p>carol via link</p>"}'
+check "link editor cannot share" 403 carol POST "/api/documents/$ID/shares" '{"email":"bob@ajaia.test","role":"viewer"}'
+check "link editor cannot delete" 403 carol DELETE "/api/documents/$ID"
+check "owner restricts again" 200 alice PUT "/api/documents/$ID/access" '{"access":"restricted"}'
+check "carol locked out again (404)" 404 carol GET "/api/documents/$ID"
+check "carol cannot write after restrict (404)" 404 carol PATCH "/api/documents/$ID" '{"content":"<p>x</p>"}'
+
 echo "== delete =="
 check "owner deletes" 204 alice DELETE "/api/documents/$ID"
 check "gone after delete" 404 alice GET "/api/documents/$ID"

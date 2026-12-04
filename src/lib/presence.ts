@@ -44,7 +44,8 @@ export async function heartbeat(user: User, documentId: string): Promise<Presenc
           WHERE p.document_id = ? AND p.last_seen >= ?
             AND (p.user_id = ?
                  OR EXISTS (SELECT 1 FROM shares s
-                            WHERE s.document_id = p.document_id AND s.user_id = p.user_id))
+                            WHERE s.document_id = p.document_id AND s.user_id = p.user_id)
+                 OR EXISTS (SELECT 1 FROM link_access l WHERE l.document_id = p.document_id))
           ORDER BY u.name, u.id`,
     args: [documentId, cutoff, doc.owner.id],
   });
