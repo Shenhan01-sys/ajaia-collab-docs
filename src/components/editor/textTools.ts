@@ -61,16 +61,25 @@ export function insertFootnote(editor: Editor, noteText: string): number {
 
   const { state } = editor;
   const { doc } = state;
-  const childCount = doc.childCount;
-  const last = childCount >= 1 ? doc.child(childCount - 1) : null;
-  const prev = childCount >= 2 ? doc.child(childCount - 2) : null;
+  let endIndex = doc.childCount;
+  let trailingEmptySize = 0;
+  if (endIndex >= 1) {
+    const tail = doc.child(endIndex - 1);
+    if (tail.type.name === "paragraph" && tail.content.size === 0) {
+      endIndex -= 1;
+      trailingEmptySize = tail.nodeSize;
+    }
+  }
+  const last = endIndex >= 1 ? doc.child(endIndex - 1) : null;
+  const prev = endIndex >= 2 ? doc.child(endIndex - 2) : null;
   const hasFootnoteList =
     last?.type.name === "orderedList" &&
     prev?.type.name === "paragraph" &&
     prev.textContent.trim() === "Footnotes";
 
   const nextNum = hasFootnoteList ? last.childCount + 1 : 1;
-  const caretPos = Math.min(state.selection.from, hasFootnoteList ? doc.content.size - last.nodeSize : doc.content.size);
+  const listBoundary = doc.content.size - trailingEmptySize;
+  const caretPos = Math.min(state.selection.from, hasFootnoteList ? listBoundary - last.nodeSize : doc.content.size);
 
   editor.view.focus();
   editor
@@ -82,7 +91,7 @@ export function insertFootnote(editor: Editor, noteText: string): number {
       const bold = schema.marks.bold;
 
       if (hasFootnoteList && last) {
-        const listEnd = s.doc.content.size - 1;
+        const listEnd = s.doc.content.size - trailingEmptySize - 1;
         const li = schema.nodes.listItem.create(
           null,
           schema.nodes.paragraph.create(null, schema.text(clean)),
@@ -103,12 +112,10 @@ export function insertFootnote(editor: Editor, noteText: string): number {
         tr.insert(s.doc.content.size, nodes);
       }
 
-      const marker = schema.text(`[${nextNum}]`, sup ? [sup.create()] : []);
-      tr.insert(caretPos, marker);
-      if (sup) {
-        const inherited = s.doc.resolve(caretPos).marks().filter((m) => m.type !== sup);
-        tr.setStoredMarks(inherited);
-      }
+      const inherited = s.doc.resolve(caretPos).marks().filter((m) => !sup || m.type !== sup);
+      const marker = schema.text(`[${nextNum}]`, sup ? [sup.create(), ...inherited] : inherited);
+      tr.insert(caretPos, [marker, schema.text(" ", inherited)]);
+      tr.setStoredMarks(inherited);
       return true;
     })
     .run();
