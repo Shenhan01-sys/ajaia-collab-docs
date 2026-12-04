@@ -23,6 +23,7 @@ export interface EditorMenusProps {
   onDownloadWord: () => void;
   onRename: () => void;
   onHistory: () => void;
+  onPageSetup: () => void;
   onDelete: () => void;
   onComment: () => void;
 }
@@ -120,6 +121,8 @@ export function EditorMenus(props: EditorMenusProps) {
         "separator",
         edit("Rename", props.onRename),
         edit("Version history", props.onHistory),
+        "separator",
+        edit("Page setup", props.onPageSetup),
         "separator",
         { label: "Delete", disabled: role !== "owner", onSelect: props.onDelete },
       ],

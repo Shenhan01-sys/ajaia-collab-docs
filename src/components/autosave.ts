@@ -5,6 +5,7 @@
 // last-chance flush when the page is closed.
 import type { DocumentDetail, PageSettings } from "@/lib/types";
 import { ApiRequestError, api, errorMessage } from "./api";
+import { samePageSettings } from "./editor/pageSetup";
 
 export type SaveState =
   | { kind: "idle" }
@@ -14,7 +15,7 @@ export type SaveState =
   | { kind: "conflict" } // someone else saved first; the user has to choose
   | { kind: "failed"; message: string }; // retrying would not help
 
-export type Patch = { title?: string; content?: string; pageSettings?: PageSettings };
+export type Patch = { title?: string; content?: string; pageSettings?: Partial<PageSettings> };
 
 const DEBOUNCE_MS = 800;
 // With real-time co-editing the text is already shared; this only stores a copy.
@@ -94,13 +95,15 @@ export function createSaver(
       // A 409 is harmless when the server already holds exactly what we meant
       // to write, e.g. an earlier attempt succeeded but its reply was lost.
       const current = await api<DocumentDetail>(url);
-      const wanted = { ...known, ...patch };
+      const wanted = {
+        ...known,
+        ...patch,
+        pageSettings: patch.pageSettings ? { ...known.pageSettings, ...patch.pageSettings } : known.pageSettings,
+      };
       if (
         current.title !== wanted.title ||
         current.content !== wanted.content ||
-        (patch.pageSettings &&
-          (current.pageSettings.marginLeft !== wanted.pageSettings.marginLeft ||
-            current.pageSettings.marginRight !== wanted.pageSettings.marginRight))
+        (patch.pageSettings && !samePageSettings(current.pageSettings, wanted.pageSettings))
       ) {
         throw e;
       }
@@ -151,7 +154,15 @@ export function createSaver(
 
   return {
     queue(patch) {
-      pending = { ...pending, ...patch };
+      const mergedSettings =
+        pending?.pageSettings || patch.pageSettings
+          ? { ...pending?.pageSettings, ...patch.pageSettings }
+          : undefined;
+      pending = {
+        ...pending,
+        ...patch,
+        ...(mergedSettings ? { pageSettings: mergedSettings } : {}),
+      };
       if (conflicted) return; // autosave is paused until the user chooses
       onState({ kind: "saving" });
       schedule(snapshot ? SNAPSHOT_DEBOUNCE_MS : DEBOUNCE_MS);

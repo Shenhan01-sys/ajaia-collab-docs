@@ -7,6 +7,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   MAX_TITLE_LENGTH,
   type DocumentDetail,
+  type PageSettings,
   type User,
   type VersionSummary,
 } from "@/lib/types";
@@ -18,8 +19,10 @@ import { COMMENT_ANCHOR_EVENT, CommentAnchors } from "./comments/CommentAnchors"
 import CommentsPanel from "./comments/CommentsPanel";
 import { FindReplace, FindReplaceBar } from "./editor-addons/find-replace";
 import { Notice } from "./Notice";
-import { Ruler, type Margins } from "./editor-addons/ruler/Ruler";
+import { Ruler } from "./editor-addons/ruler/Ruler";
 import { EditorMenus } from "./editor/EditorMenus";
+import { PageSetupModal } from "./editor/PageSetupModal";
+import { buildPrintPageCss, normalizePageSettings, pageContainerStyle } from "./editor/pageSetup";
 import { EditorToolbar, type EditMode } from "./editor/EditorToolbar";
 import { SuggestionList } from "./editor/SuggestionList";
 import { isSuggestingEnabled, Suggesting } from "./editor/suggestions";
@@ -129,18 +132,6 @@ type Panel = "comments" | "history" | "outline" | null;
 
 const LEAVE_QUESTION = "You have unsaved changes. Leave anyway?";
 
-const PAGE_WIDTH = 816;
-
-/** Ruler margins as CSS variables for both screen (%) and print (px, 96px = 1in). */
-function pageMargins({ left, right }: Margins): React.CSSProperties {
-  return {
-    "--margin-left": `${(left / PAGE_WIDTH) * 100}%`,
-    "--margin-right": `${(right / PAGE_WIDTH) * 100}%`,
-    "--print-margin-left": `${left}px`,
-    "--print-margin-right": `${right}px`,
-  } as React.CSSProperties;
-}
-
 function Workspace({
   doc,
   currentUser,
@@ -161,10 +152,9 @@ function Workspace({
   const [generalAccess, setGeneralAccess] = useState(doc.generalAccess);
   const [sharing, setSharing] = useState(false);
   const [panel, setPanel] = useState<Panel>(null);
-  const [margins, setMargins] = useState<Margins>({
-    left: doc.pageSettings.marginLeft,
-    right: doc.pageSettings.marginRight,
-  });
+  const [pageSettings, setPageSettings] = useState<PageSettings>(doc.pageSettings);
+  const [pageSetupOpen, setPageSetupOpen] = useState(false);
+  const layout = normalizePageSettings(pageSettings);
   const [zoom, setZoom] = useZoom();
 
   // The browser tab carries the document's name.
@@ -223,10 +213,7 @@ function Workspace({
       saver.adopt(next);
       setTitle(next.title);
       setCommittedTitle(next.title);
-      setMargins({
-        left: next.pageSettings.marginLeft,
-        right: next.pageSettings.marginRight,
-      });
+      setPageSettings(next.pageSettings);
       // A shared document must never be overwritten from the stored copy.
       if (!collab.active && next.content !== editor.getHTML()) {
         const { from, to } = editor.state.selection;
@@ -377,7 +364,7 @@ function Workspace({
 
   async function keepMine() {
     if (!editor) return;
-    await saver.overwrite({ title: committedTitle, content: editor.getHTML() });
+    await saver.overwrite({ title: committedTitle, content: editor.getHTML(), pageSettings });
   }
 
   /** For actions that navigate without a link, such as File > New document. */
@@ -432,6 +419,7 @@ function Workspace({
 
   return (
     <div className="editor-shell flex h-full flex-col">
+      <style media="print">{buildPrintPageCss(pageSettings)}</style>
       <div className="print-hide border-b border-zinc-200 bg-white px-3 pt-2 pb-1">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <Link
@@ -505,6 +493,7 @@ function Workspace({
               }, 0)
             }
             onHistory={() => setPanel("history")}
+            onPageSetup={() => setPageSetupOpen(true)}
             onDelete={() => setConfirmingDelete(true)}
             onComment={() => setPanel("comments")}
           />
@@ -586,14 +575,19 @@ function Workspace({
           <div
             className="doc-zoom"
             data-zoomed={zoom === 100 ? undefined : true}
-            style={{ "--zoom": zoom / 100 } as React.CSSProperties}
+            style={{ "--zoom": zoom / 100, "--page-width": `${layout.widthPx}px` } as React.CSSProperties}
           >
             {canEdit && (
               <div className="print-hide mb-2 hidden sm:block">
                 <Ruler
-                  value={margins}
+                  value={{ left: layout.marginLeft, right: layout.marginRight }}
+                  pageWidth={layout.widthPx}
                   onChange={(next) => {
-                    setMargins(next);
+                    setPageSettings((prev) => ({
+                      ...prev,
+                      marginLeft: next.left,
+                      marginRight: next.right,
+                    }));
                     saver.queue({
                       pageSettings: { marginLeft: next.left, marginRight: next.right },
                     });
@@ -601,7 +595,7 @@ function Workspace({
                 />
               </div>
             )}
-            <div className="doc-page" style={pageMargins(margins)}>
+            <div className="doc-page" style={pageContainerStyle(pageSettings)}>
               {editor ? (
                 <EditorContent editor={editor} />
               ) : (
@@ -688,6 +682,23 @@ function Workspace({
             </button>
           </div>
         </Modal>
+      )}
+
+      {pageSetupOpen && (
+        <PageSetupModal
+          value={pageSettings}
+          onApply={(next) => {
+            setPageSetupOpen(false);
+            setPageSettings(next);
+            saver.queue({ pageSettings: next });
+            void saver.flush();
+            if (canEdit && !viewing) editor?.view.focus();
+          }}
+          onClose={() => {
+            setPageSetupOpen(false);
+            if (canEdit && !viewing) editor?.view.focus();
+          }}
+        />
       )}
 
       {sharing && (

@@ -11,10 +11,10 @@ body {
   outline-offset: 1px;
 }
 
-/* The page: US Letter proportions (816 x 1056 px) with ~1in margins. */
+/* The page: default US Letter proportions (816 x 1056 px), overridden by page setup. */
 .doc-page {
   width: 100%;
-  max-width: 816px;
+  max-width: var(--page-width, 816px);
   margin: 0 auto;
   background: #fff;
   box-shadow: 0 1px 3px rgb(0 0 0 / 0.15);
@@ -22,7 +22,7 @@ body {
 
 /* Document typography (no typography plugin installed). */
 .ProseMirror {
-  min-height: 1056px;
+  min-height: var(--page-min-height, 1056px);
   padding: min(96px, 8vw);
   font-family: Arial, Helvetica, sans-serif;
   font-size: 11pt;
@@ -132,8 +132,10 @@ body {
   border-color: var(--color-zinc-300);
 }
 
-/* Ruler margins; without them the default padding above applies. */
+/* Ruler and page-setup margins; without them the default padding above applies. */
 .doc-page[style] .ProseMirror {
+  padding-top: var(--margin-top, min(96px, 8vw));
+  padding-bottom: var(--margin-bottom, min(96px, 8vw));
   padding-left: var(--margin-left);
   padding-right: var(--margin-right);
 }
@@ -297,7 +299,7 @@ body {
 
 @media (min-width: 640px) {
   .doc-zoom[data-zoomed] {
-    width: 816px;
+    width: var(--page-width, 816px);
     margin-inline: auto;
   }
 }
@@ -355,6 +357,8 @@ body {
   }
 
   .doc-page[style] .ProseMirror {
+    padding-top: 0;
+    padding-bottom: 0;
     padding-left: var(--print-margin-left, 1in);
     padding-right: var(--print-margin-right, 1in);
   }
