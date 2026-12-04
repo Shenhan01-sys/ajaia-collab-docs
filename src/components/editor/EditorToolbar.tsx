@@ -100,7 +100,8 @@ export function EditorToolbar({
         onMouseDown={(e) => {
           if ((e.target as Element).closest("button")) e.preventDefault();
         }}
-        className="flex flex-wrap items-center gap-0.5 rounded-3xl bg-[#edf2fa] px-3 py-1"
+        // One scrollable row on phones, wrapping rows on wider screens.
+        className="flex items-center gap-0.5 overflow-x-auto rounded-3xl bg-[#edf2fa] px-3 py-1 md:flex-wrap [&_button]:shrink-0 [&_select]:shrink-0"
       >
         {/* A disabled fieldset switches off every control for viewers. */}
         <fieldset disabled={disabled} className="contents">

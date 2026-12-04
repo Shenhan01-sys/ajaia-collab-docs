@@ -1,5 +1,5 @@
 // Vendored from Tiptap UI Components (MIT, https://github.com/ueberdosis/tiptap-ui-components).
-/* eslint-disable react-hooks/set-state-in-effect, react-hooks/refs -- upstream code, kept unchanged */
+/* eslint-disable react-hooks/set-state-in-effect -- upstream code, kept unchanged */
 "use client"
 
 import { forwardRef, useCallback, useEffect, useState } from "react"
