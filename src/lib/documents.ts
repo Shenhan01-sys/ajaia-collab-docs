@@ -195,6 +195,8 @@ export async function createDocument(
   });
   const created = await getDocument(owner, id);
   if (!created) throw new HttpError(500, "Could not create the document");
+  const { recordVersion } = await import("./versions");
+  await recordVersion(owner, id, created.title, created.content);
   return created;
 }
 
@@ -202,6 +204,7 @@ export async function updateDocument(
   user: User,
   id: string,
   patch: { title?: string; content?: string; baseUpdatedAt?: string },
+  options?: { forceNewVersion?: boolean },
 ): Promise<DocumentDetail> {
   const parsed = updateDocumentSchema.safeParse(patch);
   if (!parsed.success) throw new BadRequestError(parsed.error.issues[0].message);
@@ -227,6 +230,10 @@ export async function updateDocument(
     throw new ConflictError(
       "This document was changed by someone else. Reload to get the latest version.",
     );
+  }
+  if (title !== str(row.title) || content !== str(row.content)) {
+    const { recordVersion } = await import("./versions");
+    await recordVersion(user, id, title, content, options?.forceNewVersion);
   }
   const updated = await getDocument(user, id);
   if (!updated) throw new NotFoundError();
