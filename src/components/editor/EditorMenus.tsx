@@ -10,8 +10,7 @@ import { LINE_HEIGHTS } from "../editor-addons/line-height";
 import { Modal, button } from "../ui";
 import { MenuBar, type Menu, type MenuItem } from "./MenuBar";
 import { SpecialCharactersModal } from "./SpecialCharactersModal";
-import { applyCaseTransform, formatTodayDate } from "./textTools";
-import { applyCaseTransform, formatTodayDate } from "./textTools";
+import { applyCaseTransform, formatTodayDate, insertFootnote } from "./textTools";
 import { getWordCountReport, type WordCountReport } from "./wordCount";
 
 export interface EditorMenusProps {
@@ -58,6 +57,8 @@ export function EditorMenus(props: EditorMenusProps) {
   const { editor, role } = props;
   const [helpOpen, setHelpOpen] = useState(false);
   const [charsOpen, setCharsOpen] = useState(false);
+  const [footnoteOpen, setFootnoteOpen] = useState(false);
+  const [footnoteText, setFootnoteText] = useState("");
   const [wordCount, setWordCount] = useState<WordCountReport | null>(null);
   const readOnly = role === "viewer";
 
@@ -167,7 +168,10 @@ export function EditorMenus(props: EditorMenusProps) {
         edit("Table of contents", () => chain().insertTableOfContents().run()),
         edit("Special characters", () => setCharsOpen(true)),
         edit("Date", () => chain().insertContent(formatTodayDate()).run()),
-        edit("Date", () => chain().insertContent(formatTodayDate()).run()),
+        edit("Footnote", () => {
+          setFootnoteText("");
+          setFootnoteOpen(true);
+        }),
         "separator",
         { label: "Comment", onSelect: props.onComment },
       ],
@@ -251,6 +255,51 @@ export function EditorMenus(props: EditorMenusProps) {
             if (!readOnly) editor.view.focus();
           }}
         />
+      )}
+      {footnoteOpen && (
+        <Modal
+          title="Insert footnote"
+          onClose={() => {
+            setFootnoteOpen(false);
+            if (!readOnly) editor.view.focus();
+          }}
+        >
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!footnoteText.trim()) return;
+              setFootnoteOpen(false);
+              insertFootnote(editor, footnoteText);
+              setFootnoteText("");
+            }}
+            className="space-y-3"
+          >
+            <input
+              type="text"
+              aria-label="Footnote text"
+              placeholder="Enter footnote text..."
+              value={footnoteText}
+              onChange={(e) => setFootnoteText(e.target.value)}
+              autoFocus
+              className="w-full rounded-md border border-zinc-300 px-3 py-1.5 text-sm"
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                className={button.secondary}
+                onClick={() => {
+                  setFootnoteOpen(false);
+                  if (!readOnly) editor.view.focus();
+                }}
+              >
+                Cancel
+              </button>
+              <button type="submit" className={button.primary} disabled={!footnoteText.trim()}>
+                Insert
+              </button>
+            </div>
+          </form>
+        </Modal>
       )}
       {wordCount && (
         <Modal title="Word count" onClose={() => setWordCount(null)}>

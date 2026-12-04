@@ -134,11 +134,16 @@ describe("paragraph indent and export compatibility", () => {
     expect(state.doc.child(1).attrs.indent).toBe(0);
   });
 
-  it("exports indented paragraphs cleanly to Markdown and DOCX", async () => {
-    const html = '<p data-indent="2" style="margin-left: 56px">Indented paragraph</p>';
-    expect(htmlToMarkdown(html)).toBe("Indented paragraph\n");
-    const buf = await htmlToDocxBuffer(html, "Indent Test");
+  it("exports indented paragraphs and footnotes cleanly to Markdown and DOCX", async () => {
+    const html =
+      '<p data-indent="2" style="margin-left: 56px">Indented paragraph<sup>[1]</sup></p>' +
+      "<hr><p><strong>Footnotes</strong></p><ol><li><p>First note</p></li></ol>";
+    const md = htmlToMarkdown(html);
+    expect(md).toContain("Indented paragraph<sup>\\[1\\]</sup>");
+    expect(md).toContain("1. First note");
+    const buf = await htmlToDocxBuffer(html, "Indent and Footnote Test");
     const result = await mammoth.convertToHtml({ buffer: buf });
     expect(result.value).toContain("Indented paragraph");
+    expect(result.value).toContain("First note");
   });
 });

@@ -50,3 +50,65 @@ export function applyCaseTransform(editor: Editor, mode: CaseMode): boolean {
 export function formatTodayDate(date = new Date(), locale?: string): string {
   return new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(date);
 }
+
+/**
+ * Inserts a numbered superscript footnote marker at the caret and appends the
+ * note to a trailing "Footnotes" ordered list using standard schema nodes.
+ */
+export function insertFootnote(editor: Editor, noteText: string): number {
+  const clean = noteText.trim();
+  if (!clean) return 0;
+
+  const { state } = editor;
+  const { doc } = state;
+  const childCount = doc.childCount;
+  const last = childCount >= 1 ? doc.child(childCount - 1) : null;
+  const prev = childCount >= 2 ? doc.child(childCount - 2) : null;
+  const hasFootnoteList =
+    last?.type.name === "orderedList" &&
+    prev?.type.name === "paragraph" &&
+    prev.textContent.trim() === "Footnotes";
+
+  const nextNum = hasFootnoteList ? last.childCount + 1 : 1;
+  const caretPos = Math.min(state.selection.from, hasFootnoteList ? doc.content.size - last.nodeSize : doc.content.size);
+
+  editor.view.focus();
+  editor
+    .chain()
+    .focus()
+    .command(({ tr, state: s }) => {
+      const { schema } = s;
+      const sup = schema.marks.superscript;
+      const bold = schema.marks.bold;
+
+      if (hasFootnoteList && last) {
+        const listEnd = s.doc.content.size - 1;
+        const li = schema.nodes.listItem.create(
+          null,
+          schema.nodes.paragraph.create(null, schema.text(clean)),
+        );
+        tr.insert(listEnd, li);
+      } else {
+        const nodes = [
+          schema.nodes.horizontalRule.create(),
+          schema.nodes.paragraph.create(null, schema.text("Footnotes", bold ? [bold.create()] : [])),
+          schema.nodes.orderedList.create(
+            null,
+            schema.nodes.listItem.create(
+              null,
+              schema.nodes.paragraph.create(null, schema.text(clean)),
+            ),
+          ),
+        ];
+        tr.insert(s.doc.content.size, nodes);
+      }
+
+      const marker = schema.text(`[${nextNum}]`, sup ? [sup.create()] : []);
+      tr.insert(caretPos, marker);
+      if (sup) tr.removeStoredMark(sup);
+      return true;
+    })
+    .run();
+
+  return nextNum;
+}
