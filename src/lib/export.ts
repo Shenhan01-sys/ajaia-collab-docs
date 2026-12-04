@@ -2,10 +2,12 @@
 // for the node set our TipTap editor produces: paragraphs, headings, bold,
 // italic, underline, lists (nested), line breaks. A few extra nodes that TipTap
 // shortcuts can create (links, code, blockquote, horizontal rule) are handled
-// too. Any other tag keeps its text and loses the tag.
+// too, and tables become GFM tables. Any other tag keeps its text and loses the tag.
 //
 // Known limits: empty paragraphs are dropped (Markdown has no blank-paragraph
-// node), underline stays as inline <u>…</u> because Markdown has no underline.
+// node), underline stays as inline <u>…</u> because Markdown has no underline,
+// merged table cells (colspan/rowspan) become empty cells, and a table cell
+// holds one line (blocks inside it are joined with <br>).
 
 // ---------- tiny HTML parser ----------
 
@@ -125,7 +127,7 @@ function attr(attrs: string, name: string): string | null {
 
 const BLOCK_TAGS = new Set([
   "p", "div", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "li",
-  "blockquote", "pre", "hr", "section", "article", "header", "footer",
+  "blockquote", "pre", "hr", "section", "article", "header", "footer", "table",
 ]);
 
 const isBlock = (n: Node): n is ElementNode => n.type === "el" && BLOCK_TAGS.has(n.tag);
@@ -240,6 +242,11 @@ function renderBlocks(nodes: Node[]): string[] {
       case "hr":
         blocks.push("---");
         break;
+      case "table": {
+        const table = renderTable(n);
+        if (table) blocks.push(table);
+        break;
+      }
       case "li": // li outside a list: treat as a paragraph
       case "p":
       default: {
@@ -270,6 +277,80 @@ function listItemChildren(li: ElementNode): Node[] {
     else out.push(n);
   }
   return out;
+}
+
+// ---------- tables ----------
+
+const ROW_GROUPS = new Set(["thead", "tbody", "tfoot"]);
+
+function collectRows(nodes: Node[], inHead = false): { cells: ElementNode[]; head: boolean }[] {
+  const rows: { cells: ElementNode[]; head: boolean }[] = [];
+  for (const n of nodes) {
+    if (n.type !== "el") continue;
+    if (n.tag === "tr") {
+      rows.push({
+        cells: n.children.filter((c): c is ElementNode => c.type === "el" && (c.tag === "td" || c.tag === "th")),
+        head: inHead,
+      });
+    } else if (ROW_GROUPS.has(n.tag)) {
+      rows.push(...collectRows(n.children, n.tag === "thead"));
+    }
+  }
+  return rows;
+}
+
+/** A GFM table cell is one line: blocks and line breaks become <br>, and "|" is escaped. */
+function renderCell(cell: ElementNode): string {
+  return renderBlocks(cell.children)
+    .join("\n")
+    .replace(/ {2}\n/g, "\n")
+    .split(/\s*\n\s*/)
+    .filter(Boolean)
+    .join("<br>")
+    .replace(/\|/g, "\\|");
+}
+
+/**
+ * GFM table. GFM needs a header row: the first row is used when all its cells are
+ * <th> (or it sits in <thead>), otherwise an empty header row is written. colspan
+ * and rowspan have no GFM equivalent, so the covered cells become empty ones and
+ * the text stays in the top-left cell. Lists inside a cell are flattened to text.
+ */
+function renderTable(table: ElementNode): string {
+  const rows = collectRows(table.children);
+  if (rows.length === 0) return "";
+
+  const carry: number[] = []; // rows still covered by a rowspan, per column
+  const grid: string[][] = rows.map((row) => {
+    const line: string[] = [];
+    const fill = () => {
+      while ((carry[line.length] ?? 0) > 0) {
+        carry[line.length]--;
+        line.push("");
+      }
+    };
+    for (const cell of row.cells) {
+      fill();
+      const colspan = Math.max(1, parseInt(attr(cell.attrs, "colspan") ?? "1", 10) || 1);
+      const rowspan = Math.max(1, parseInt(attr(cell.attrs, "rowspan") ?? "1", 10) || 1);
+      for (let i = 0; i < colspan; i++) {
+        if (rowspan > 1) carry[line.length] = rowspan - 1;
+        line.push(i === 0 ? renderCell(cell) : "");
+      }
+    }
+    fill();
+    return line;
+  });
+
+  const width = Math.max(...grid.map((r) => r.length));
+  if (width === 0) return "";
+  const firstRow = rows[0];
+  const hasHeader = firstRow.head || (firstRow.cells.length > 0 && firstRow.cells.every((c) => c.tag === "th"));
+  const body = hasHeader ? grid.slice(1) : grid;
+  const header = hasHeader ? grid[0] : [];
+  const line = (cells: string[]) =>
+    `| ${Array.from({ length: width }, (_, i) => cells[i] ?? "").join(" | ")} |`.replace(/ +\|/g, " |");
+  return [line(header), `| ${Array.from({ length: width }, () => "---").join(" | ")} |`, ...body.map(line)].join("\n");
 }
 
 function renderList(list: ElementNode): string {

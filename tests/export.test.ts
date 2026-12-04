@@ -162,3 +162,67 @@ describe("safeFilename", () => {
     expect(safeFilename("x".repeat(300)).length).toBe(80);
   });
 });
+
+// Table HTML as the editor stores it (read back from the API after saving).
+const REAL_TABLE =
+  '<table style="min-width: 75px;"><colgroup><col style="min-width: 25px;"><col style="min-width: 25px;"><col style="min-width: 25px;"></colgroup><tbody>' +
+  "<tr><th><p>Task</p></th><th><p>Owner</p></th><th><p>Due</p></th></tr>" +
+  "<tr><td><p>Ship tables</p></td><td><p>Alice</p></td><td><p>Friday</p></td></tr>" +
+  "<tr><td><p>Write docs</p></td><td><p>Bob</p></td><td><p>Monday</p></td></tr></tbody></table><p></p>";
+
+describe("htmlToMarkdown tables", () => {
+  it("converts the editor's table with a header row to a GFM table", () => {
+    expect(md(REAL_TABLE)).toBe(
+      "| Task | Owner | Due |\n| --- | --- | --- |\n| Ship tables | Alice | Friday |\n| Write docs | Bob | Monday |\n",
+    );
+  });
+
+  it("writes an empty header row when the header row is switched off", () => {
+    const html = "<table><tbody><tr><td><p>a</p></td><td><p>b</p></td></tr><tr><td><p>c</p></td><td><p>d</p></td></tr></tbody></table>";
+    expect(md(html)).toBe("| | |\n| --- | --- |\n| a | b |\n| c | d |\n");
+  });
+
+  it("keeps surrounding blocks and formatting inside cells, and escapes pipes", () => {
+    const html =
+      "<p>before</p><table><tbody><tr><th><p>H</p></th><th><p>I</p></th></tr>" +
+      "<tr><td><p><strong>bold</strong> a|b</p></td><td><p><a href=\"https://x.test\">link</a></p></td></tr></tbody></table><p>after</p>";
+    expect(md(html)).toBe(
+      "before\n\n| H | I |\n| --- | --- |\n| **bold** a\\|b | [link](https://x.test) |\n\nafter\n",
+    );
+  });
+
+  it("joins several blocks, lists and hard breaks in a cell with <br>", () => {
+    const html =
+      "<table><tbody><tr><th><p>H</p></th></tr>" +
+      "<tr><td><p>one</p><p>two</p></td></tr>" +
+      "<tr><td><ul><li><p>x</p></li><li><p>y</p></li></ul></td></tr>" +
+      "<tr><td><p>l1<br>l2</p></td></tr></tbody></table>";
+    const out = md(html);
+    expect(out).toContain("| one<br>two |");
+    expect(out).toContain("| - x<br>- y |");
+    expect(out).toContain("| l1<br>l2 |");
+    expect(out.split("\n").filter((l) => l.startsWith("|"))).toHaveLength(5);
+  });
+
+  it("turns colspan and rowspan into empty cells so every row has the same width", () => {
+    const html =
+      "<table><tbody><tr><th colspan=\"2\"><p>Wide</p></th><th><p>C</p></th></tr>" +
+      "<tr><td rowspan=\"2\"><p>tall</p></td><td><p>b</p></td><td><p>c</p></td></tr>" +
+      "<tr><td><p>b2</p></td><td><p>c2</p></td></tr></tbody></table>";
+    expect(md(html)).toBe(
+      "| Wide | | C |\n| --- | --- | --- |\n| tall | b | c |\n| | b2 | c2 |\n",
+    );
+  });
+
+  it("pads short rows and survives empty cells and an empty table", () => {
+    const html = "<table><tbody><tr><th><p>A</p></th><th><p>B</p></th></tr><tr><td><p></p></td></tr></tbody></table>";
+    expect(md(html)).toBe("| A | B |\n| --- | --- |\n| | |\n");
+    expect(md("<table><tbody></tbody></table>")).toBe("");
+    expect(md("<table></table><p>x</p>")).toBe("x\n");
+  });
+
+  it("uses thead as the header", () => {
+    const html = "<table><thead><tr><td><p>h</p></td></tr></thead><tbody><tr><td><p>v</p></td></tr></tbody></table>";
+    expect(md(html)).toBe("| h |\n| --- |\n| v |\n");
+  });
+});
