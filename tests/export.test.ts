@@ -18,6 +18,14 @@ describe("htmlToMarkdown", () => {
     );
   });
 
+  it("preserves superscript and subscript as inline HTML", () => {
+    expect(md("<p>x<sup>2</sup> + H<sub>2</sub>O</p>")).toBe("x<sup>2</sup> + H<sub>2</sub>O\n");
+    expect(md("<p><sup><strong>n</strong></sup> and<sub> </sub>plain</p>")).toBe(
+      "<sup>**n**</sup> and plain\n",
+    );
+    expect(md("<ul><li><p>CO<sub>2</sub></p></li></ul>")).toBe("- CO<sub>2</sub>\n");
+  });
+
   it("nests marks and keeps edge whitespace outside the markers", () => {
     expect(md("<p><strong><em>both</em></strong></p>")).toBe("***both***\n");
     expect(md("<p><strong>bold </strong>text</p>")).toBe("**bold** text\n");

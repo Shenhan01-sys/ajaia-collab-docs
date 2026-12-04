@@ -156,6 +156,12 @@ function renderInline(nodes: Node[]): string {
       case "u":
         out += wrap("<u>", inner(), "</u>");
         break;
+      case "sup":
+        out += wrap("<sup>", inner(), "</sup>");
+        break;
+      case "sub":
+        out += wrap("<sub>", inner(), "</sub>");
+        break;
       case "mark":
         // Highlight has no CommonMark syntax; <mark> renders in GitHub and most previews.
         out += wrap("<mark>", inner(), "</mark>");
