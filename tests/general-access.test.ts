@@ -109,12 +109,63 @@ describe("general access", () => {
     expect(await getDocument(carol, doc.id)).toBeNull();
   });
 
-  it("link access does not put the document in 'Shared with me'", async () => {
+  it("a document opened through the link shows up under 'Shared with me' (via link), not before", async () => {
     const doc = await createDocument(alice, { title: "G" });
     await setGeneralAccess(alice, doc.id, "viewer");
+    // Not opened yet: the link alone does not list it.
+    expect((await listDocuments(carol)).shared).toEqual([]);
+
+    await getDocument(carol, doc.id);
     const list = await listDocuments(carol);
-    expect(list.shared.map((d) => d.id)).not.toContain(doc.id);
     expect(list.owned).toEqual([]);
+    expect(list.shared).toHaveLength(1);
+    expect(list.shared[0]).toMatchObject({ id: doc.id, role: "viewer", via: "link", owner: { id: alice.id } });
+    // Other people and the owner are unaffected.
+    expect((await listDocuments(bob)).shared).toEqual([]);
+    expect((await listDocuments(alice)).shared).toEqual([]);
+
+    // Opening it again keeps a single entry; the listed role follows the link.
+    await getDocument(carol, doc.id);
+    await setGeneralAccess(alice, doc.id, "editor");
+    const again = (await listDocuments(carol)).shared;
+    expect(again).toHaveLength(1);
+    expect(again[0].role).toBe("editor");
+  });
+
+  it("restricting the link removes the document from the list and from reach, and re-enabling brings it back", async () => {
+    const doc = await createDocument(alice, { title: "G" });
+    await setGeneralAccess(alice, doc.id, "viewer");
+    await getDocument(carol, doc.id);
+    await setGeneralAccess(alice, doc.id, "restricted");
+    expect((await listDocuments(carol)).shared).toEqual([]);
+    expect(await getDocument(carol, doc.id)).toBeNull();
+    // The visit is remembered: when the owner turns the link on again she sees it without reopening the URL.
+    await setGeneralAccess(alice, doc.id, "viewer");
+    expect((await listDocuments(carol)).shared.map((d) => d.id)).toEqual([doc.id]);
+  });
+
+  it("an explicit share is listed once, without the link marker, with the higher role", async () => {
+    const doc = await createDocument(alice, { title: "G" });
+    await upsertShare(alice, doc.id, carol.email, "viewer");
+    await setGeneralAccess(alice, doc.id, "editor");
+    await getDocument(carol, doc.id);
+    const list = (await listDocuments(carol)).shared;
+    expect(list).toHaveLength(1);
+    expect(list[0]).toMatchObject({ id: doc.id, role: "editor" });
+    expect(list[0].via).toBeUndefined();
+    await setGeneralAccess(alice, doc.id, "restricted");
+    expect((await listDocuments(carol)).shared[0]).toMatchObject({ id: doc.id, role: "viewer" });
+  });
+
+  it("the shared list is newest first across shares and link visits", async () => {
+    const a = await createDocument(alice, { title: "A" });
+    const b = await createDocument(alice, { title: "B" });
+    await upsertShare(alice, a.id, carol.email, "viewer");
+    await setGeneralAccess(alice, b.id, "viewer");
+    await getDocument(carol, b.id);
+    await new Promise((r) => setTimeout(r, 5));
+    await updateDocument(alice, b.id, { title: "B2" });
+    expect((await listDocuments(carol)).shared.map((d) => d.title)).toEqual(["B2", "A"]);
   });
 
   it("changing it twice keeps one row (upsert) and deleting the document cleans it up", async () => {
@@ -122,8 +173,10 @@ describe("general access", () => {
     await setGeneralAccess(alice, doc.id, "viewer");
     await setGeneralAccess(alice, doc.id, "editor");
     expect((await getDocument(alice, doc.id))?.generalAccess).toBe("editor");
+    await getDocument(carol, doc.id);
     await deleteDocument(alice, doc.id);
     expect(await getDocument(alice, doc.id)).toBeNull();
+    expect((await listDocuments(carol)).shared).toEqual([]);
   });
 
   it("comments, versions and presence follow the link access", async () => {

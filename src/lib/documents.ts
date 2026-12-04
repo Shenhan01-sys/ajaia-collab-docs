@@ -99,13 +99,14 @@ const userFrom = (r: Row, prefix: string): User => ({
 
 const OWNER_COLS = `o.id AS owner_id, o.email AS owner_email, o.name AS owner_name`;
 
-function summaryFrom(r: Row, role: Role): DocumentSummary {
+function summaryFrom(r: Row, role: Role, via?: "link"): DocumentSummary {
   return {
     id: str(r.id),
     title: str(r.title),
     updatedAt: str(r.updated_at),
     owner: userFrom(r, "owner"),
     role,
+    ...(via ? { via } : {}),
   };
 }
 
@@ -181,17 +182,35 @@ export async function listDocuments(user: User): Promise<DocumentListResponse> {
           WHERE d.owner_id = ? ORDER BY d.updated_at DESC`,
     args: [user.id],
   });
+  // Explicit shares, with the role raised when the link gives more than the share.
   const shared = await db.execute({
-    sql: `SELECT d.id, d.title, d.updated_at, s.role AS share_role, ${OWNER_COLS}
+    sql: `SELECT d.id, d.title, d.updated_at, ${OWNER_COLS},
+                 CASE WHEN s.role = 'editor' OR l.role = 'editor' THEN 'editor' ELSE 'viewer' END AS eff_role
           FROM shares s
           JOIN documents d ON d.id = s.document_id
           JOIN users o ON o.id = d.owner_id
-          WHERE s.user_id = ? ORDER BY d.updated_at DESC`,
+          LEFT JOIN link_access l ON l.document_id = d.id
+          WHERE s.user_id = ?`,
     args: [user.id],
   });
+  // Documents opened through a link that is still on, without an explicit share.
+  const viaLink = await db.execute({
+    sql: `SELECT d.id, d.title, d.updated_at, ${OWNER_COLS}, l.role AS eff_role
+          FROM link_visits v
+          JOIN link_access l ON l.document_id = v.document_id
+          JOIN documents d ON d.id = v.document_id
+          JOIN users o ON o.id = d.owner_id
+          WHERE v.user_id = ? AND d.owner_id <> ?
+            AND NOT EXISTS (SELECT 1 FROM shares s WHERE s.document_id = d.id AND s.user_id = v.user_id)`,
+    args: [user.id, user.id],
+  });
+  const sharedRows = [
+    ...shared.rows.map((r) => summaryFrom(r, str(r.eff_role) as ShareRole)),
+    ...viaLink.rows.map((r) => summaryFrom(r, str(r.eff_role) as ShareRole, "link")),
+  ].sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : 0));
   return {
     owned: owned.rows.map((r) => summaryFrom(r, "owner")),
-    shared: shared.rows.map((r) => summaryFrom(r, str(r.share_role) as ShareRole)),
+    shared: sharedRows,
   };
 }
 
@@ -199,7 +218,26 @@ export async function listDocuments(user: User): Promise<DocumentListResponse> {
 export async function getDocument(user: User, id: string): Promise<DocumentDetail | null> {
   const loaded = await load(user, id);
   if (!loaded || !canRead(loaded.role)) return null;
-  return detail(loaded.row, loaded.role as Role);
+  const role = loaded.role as Role;
+  if (viaLink(loaded.row, role)) await rememberLinkVisit(user, id);
+  return detail(loaded.row, role);
+}
+
+/**
+ * Remembers that the user opened the document through its link, so it is listed
+ * under "Shared with me". getDocument also runs on every heartbeat, so the row
+ * is only rewritten when it is more than a minute old.
+ */
+async function rememberLinkVisit(user: User, id: string): Promise<void> {
+  const db = await getDb();
+  const now = nowIso();
+  const stale = new Date(Date.now() - 60_000).toISOString();
+  await db.execute({
+    sql: `INSERT INTO link_visits (document_id, user_id, last_opened_at) VALUES (?, ?, ?)
+          ON CONFLICT(document_id, user_id) DO UPDATE SET last_opened_at = excluded.last_opened_at
+          WHERE link_visits.last_opened_at < ?`,
+    args: [id, user.id, now, stale],
+  });
 }
 
 export async function createDocument(
@@ -272,6 +310,7 @@ export async function deleteDocument(user: User, id: string): Promise<void> {
     [
       { sql: "DELETE FROM shares WHERE document_id = ?", args: [id] },
       { sql: "DELETE FROM link_access WHERE document_id = ?", args: [id] },
+      { sql: "DELETE FROM link_visits WHERE document_id = ?", args: [id] },
       { sql: "DELETE FROM documents WHERE id = ?", args: [id] },
     ],
     "write",

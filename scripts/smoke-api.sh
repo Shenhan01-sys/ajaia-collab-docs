@@ -96,6 +96,8 @@ check "owner sets link to viewer" 200 alice PUT "/api/documents/$ID/access" '{"a
 [ "$(json "d['generalAccess']")" = "viewer" ] && echo "ok   response carries generalAccess" || { FAIL=$((FAIL+1)); echo "FAIL generalAccess in response"; }
 check "carol reads through the link" 200 carol GET "/api/documents/$ID"
 [ "$(json "d['role'] + ' ' + str(d['viaLink'])")" = "viewer True" ] && echo "ok   carol is viewer via link" || { FAIL=$((FAIL+1)); echo "FAIL carol role: $(head -c 120 "$TMP/body")"; }
+check "carol list after opening the link" 200 carol GET /api/documents
+[ "$(json "[(x['via'], x['role']) for x in d['shared'] if x['id']=='$ID']")" = "[('link', 'viewer')]" ] && echo "ok   link document is under Shared with me (via link)" || { FAIL=$((FAIL+1)); echo "FAIL link document in list: $(head -c 200 "$TMP/body")"; }
 check "link viewer cannot write" 403 carol PATCH "/api/documents/$ID" '{"content":"<p>nope</p>"}'
 check "link viewer cannot change access" 403 carol PUT "/api/documents/$ID/access" '{"access":"editor"}'
 check "link viewer can export" 200 carol GET "/api/documents/$ID/export"
@@ -104,6 +106,8 @@ check "link editor can write" 200 carol PATCH "/api/documents/$ID" '{"content":"
 check "link editor cannot share" 403 carol POST "/api/documents/$ID/shares" '{"email":"bob@ajaia.test","role":"viewer"}'
 check "link editor cannot delete" 403 carol DELETE "/api/documents/$ID"
 check "owner restricts again" 200 alice PUT "/api/documents/$ID/access" '{"access":"restricted"}'
+check "carol list after restrict" 200 carol GET /api/documents
+[ "$(json "[x['id'] for x in d['shared']].count('$ID')")" = "0" ] && echo "ok   restricted document leaves Shared with me" || { FAIL=$((FAIL+1)); echo "FAIL still listed after restrict"; }
 check "carol locked out again (404)" 404 carol GET "/api/documents/$ID"
 check "carol cannot write after restrict (404)" 404 carol PATCH "/api/documents/$ID" '{"content":"<p>x</p>"}'
 

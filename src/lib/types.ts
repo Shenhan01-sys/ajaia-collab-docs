@@ -16,6 +16,8 @@ export interface DocumentSummary {
   updatedAt: string; // ISO 8601
   owner: User;
   role: Role; // caller's role on this document
+  /** Set for a document that is in the list only because the caller opened its link. */
+  via?: "link";
 }
 
 /**

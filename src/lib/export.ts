@@ -165,6 +165,15 @@ function renderInline(nodes: Node[]): string {
       case "strike":
         out += wrap("~~", inner());
         break;
+      case "img": {
+        // A data: image would put the whole file into the Markdown, so it is
+        // reduced to a placeholder; a https image stays a normal image link.
+        const src = (attr(n.attrs, "src") ?? "").trim();
+        const alt = escapeText(decodeEntities(attr(n.attrs, "alt") ?? "").replace(/\s+/g, " ").trim()) || "image";
+        if (/^https?:/i.test(src)) out += `![${alt}](${src.replace(/[()\s]/g, encodeURIComponent)})`;
+        else if (/^data:image\//i.test(src)) out += `![${alt}]`;
+        break;
+      }
       case "code": {
         const raw = decodeEntities(textOf(n.children));
         const fence = raw.includes("`") ? "``" : "`";

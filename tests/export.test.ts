@@ -226,3 +226,32 @@ describe("htmlToMarkdown tables", () => {
     expect(md(html)).toBe("| h |\n| --- |\n| v |\n");
   });
 });
+
+describe("htmlToMarkdown images", () => {
+  const PIXEL = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==";
+
+  it("replaces a data: image with a placeholder and keeps no payload", () => {
+    const out = md(`<p>before</p><img src="${PIXEL}"><p>after</p>`);
+    expect(out).toBe("before\n\n![image]\n\nafter\n");
+    expect(out).not.toContain("base64");
+  });
+
+  it("keeps the alt text of a data: image and of a https image", () => {
+    expect(md(`<p><img src="${PIXEL}" alt="Logo [v2]"></p>`)).toBe("![Logo \\[v2\\]]\n");
+    expect(md('<p>x <img src="https://example.com/a b.png" alt="A cat"> y</p>')).toBe("x ![A cat](https://example.com/a%20b.png) y\n");
+    expect(md('<img src="https://example.com/a.png">')).toBe("![image](https://example.com/a.png)\n");
+  });
+
+  it("drops images with other schemes or no source", () => {
+    expect(md('<p>a<img src="javascript:alert(1)">b</p>')).toBe("ab\n");
+    expect(md('<p>a<img src="data:text/html;base64,PHA+">b</p>')).toBe("ab\n");
+    expect(md("<p>a<img>b</p>")).toBe("ab\n");
+  });
+
+  it("works inside list items and table cells", () => {
+    expect(md(`<ul><li><p>pic <img src="${PIXEL}"></p></li></ul>`)).toBe("- pic ![image]\n");
+    expect(md(`<table><tbody><tr><th><p>H</p></th></tr><tr><td><p><img src="${PIXEL}"></p></td></tr></tbody></table>`)).toBe(
+      "| H |\n| --- |\n| ![image] |\n",
+    );
+  });
+});
