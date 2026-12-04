@@ -1,0 +1,273 @@
+// Data access for documents and shares. Every function takes the acting user
+// and enforces the access rules from permissions.ts, so routes stay thin.
+import { z } from "zod";
+import { getDb, newId, nowIso } from "./db";
+import {
+  BadRequestError,
+  ForbiddenError,
+  HttpError,
+  NotFoundError,
+} from "./http";
+import { canEdit, canManage, canRead, resolveRole } from "./permissions";
+import {
+  MAX_CONTENT_BYTES,
+  MAX_TITLE_LENGTH,
+  type DocumentDetail,
+  type DocumentListResponse,
+  type DocumentSummary,
+  type Role,
+  type ShareEntry,
+  type ShareRole,
+  type User,
+} from "./types";
+
+export const DEFAULT_TITLE = "Untitled document";
+
+// ---------- validation ----------
+
+export const titleSchema = z
+  .string()
+  .trim()
+  .min(1, "Title cannot be empty")
+  .max(MAX_TITLE_LENGTH, `Title must be at most ${MAX_TITLE_LENGTH} characters`);
+
+export const contentSchema = z
+  .string()
+  .refine(
+    (s) => Buffer.byteLength(s, "utf8") <= MAX_CONTENT_BYTES,
+    `Content is too large (max ${MAX_CONTENT_BYTES / 1000} KB)`,
+  );
+
+export const shareRoleSchema = z.enum(["editor", "viewer"], {
+  error: 'Role must be "editor" or "viewer"',
+});
+
+export const emailSchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .pipe(z.email("Enter a valid email address"));
+
+export const createDocumentSchema = z.object({
+  title: titleSchema.optional(),
+  content: contentSchema.optional(),
+});
+
+export const updateDocumentSchema = z
+  .object({ title: titleSchema.optional(), content: contentSchema.optional() })
+  .refine((v) => v.title !== undefined || v.content !== undefined, {
+    message: "Provide a title or content to update",
+  });
+
+export const shareBodySchema = z.object({
+  email: emailSchema,
+  role: shareRoleSchema,
+});
+
+// ---------- row mapping ----------
+
+type Row = Record<string, unknown>;
+
+const str = (v: unknown): string => String(v ?? "");
+
+const userFrom = (r: Row, prefix: string): User => ({
+  id: str(r[`${prefix}_id`]),
+  email: str(r[`${prefix}_email`]),
+  name: str(r[`${prefix}_name`]),
+});
+
+const OWNER_COLS = `o.id AS owner_id, o.email AS owner_email, o.name AS owner_name`;
+
+function summaryFrom(r: Row, role: Role): DocumentSummary {
+  return {
+    id: str(r.id),
+    title: str(r.title),
+    updatedAt: str(r.updated_at),
+    owner: userFrom(r, "owner"),
+    role,
+  };
+}
+
+async function loadShares(documentId: string): Promise<ShareEntry[]> {
+  const db = await getDb();
+  const res = await db.execute({
+    sql: `SELECT u.id AS user_id, u.email AS user_email, u.name AS user_name, s.role
+          FROM shares s JOIN users u ON u.id = s.user_id
+          WHERE s.document_id = ? ORDER BY u.name`,
+    args: [documentId],
+  });
+  return res.rows.map((r) => ({
+    user: userFrom(r, "user"),
+    role: str(r.role) as ShareRole,
+  }));
+}
+
+interface Loaded {
+  row: Row;
+  role: Role | null;
+}
+
+/** Loads a document and the caller's effective role on it. null = no such document. */
+async function load(user: User, id: string): Promise<Loaded | null> {
+  const db = await getDb();
+  const res = await db.execute({
+    sql: `SELECT d.*, ${OWNER_COLS},
+                 (SELECT role FROM shares WHERE document_id = d.id AND user_id = ?) AS share_role
+          FROM documents d JOIN users o ON o.id = d.owner_id
+          WHERE d.id = ?`,
+    args: [user.id, id],
+  });
+  const row = res.rows[0] as Row | undefined;
+  if (!row) return null;
+  const shareRole = row.share_role == null ? null : (str(row.share_role) as ShareRole);
+  const role = resolveRole(user.id, { ownerId: str(row.owner_id) }, shareRole);
+  return { row, role };
+}
+
+/** Like load, but hides documents the user cannot read behind a 404. */
+async function loadReadable(user: User, id: string): Promise<{ row: Row; role: Role }> {
+  const loaded = await load(user, id);
+  if (!loaded || !canRead(loaded.role)) throw new NotFoundError();
+  return { row: loaded.row, role: loaded.role as Role };
+}
+
+async function detail(row: Row, role: Role): Promise<DocumentDetail> {
+  return {
+    ...summaryFrom(row, role),
+    content: str(row.content),
+    createdAt: str(row.created_at),
+    shares: canManage(role) ? await loadShares(str(row.id)) : [],
+  };
+}
+
+// ---------- documents ----------
+
+export async function listDocuments(user: User): Promise<DocumentListResponse> {
+  const db = await getDb();
+  const owned = await db.execute({
+    sql: `SELECT d.id, d.title, d.updated_at, ${OWNER_COLS}
+          FROM documents d JOIN users o ON o.id = d.owner_id
+          WHERE d.owner_id = ? ORDER BY d.updated_at DESC`,
+    args: [user.id],
+  });
+  const shared = await db.execute({
+    sql: `SELECT d.id, d.title, d.updated_at, s.role AS share_role, ${OWNER_COLS}
+          FROM shares s
+          JOIN documents d ON d.id = s.document_id
+          JOIN users o ON o.id = d.owner_id
+          WHERE s.user_id = ? ORDER BY d.updated_at DESC`,
+    args: [user.id],
+  });
+  return {
+    owned: owned.rows.map((r) => summaryFrom(r, "owner")),
+    shared: shared.rows.map((r) => summaryFrom(r, str(r.share_role) as ShareRole)),
+  };
+}
+
+/** null = the document does not exist OR the user has no access (never leak which). */
+export async function getDocument(user: User, id: string): Promise<DocumentDetail | null> {
+  const loaded = await load(user, id);
+  if (!loaded || !canRead(loaded.role)) return null;
+  return detail(loaded.row, loaded.role as Role);
+}
+
+export async function createDocument(
+  owner: User,
+  input: { title?: string; content?: string },
+): Promise<DocumentDetail> {
+  const parsed = createDocumentSchema.safeParse(input);
+  if (!parsed.success) throw new BadRequestError(parsed.error.issues[0].message);
+  const db = await getDb();
+  const id = newId();
+  const now = nowIso();
+  await db.execute({
+    sql: `INSERT INTO documents (id, owner_id, title, content, created_at, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?)`,
+    args: [id, owner.id, parsed.data.title ?? DEFAULT_TITLE, parsed.data.content ?? "", now, now],
+  });
+  const created = await getDocument(owner, id);
+  if (!created) throw new HttpError(500, "Could not create the document");
+  return created;
+}
+
+export async function updateDocument(
+  user: User,
+  id: string,
+  patch: { title?: string; content?: string },
+): Promise<DocumentDetail> {
+  const parsed = updateDocumentSchema.safeParse(patch);
+  if (!parsed.success) throw new BadRequestError(parsed.error.issues[0].message);
+  const { row, role } = await loadReadable(user, id);
+  if (!canEdit(role)) throw new ForbiddenError("You have view-only access to this document");
+
+  const title = parsed.data.title ?? str(row.title);
+  const content = parsed.data.content ?? str(row.content);
+  const db = await getDb();
+  await db.execute({
+    sql: "UPDATE documents SET title = ?, content = ?, updated_at = ? WHERE id = ?",
+    args: [title, content, nowIso(), id],
+  });
+  const updated = await getDocument(user, id);
+  if (!updated) throw new NotFoundError();
+  return updated;
+}
+
+export async function deleteDocument(user: User, id: string): Promise<void> {
+  const { role } = await loadReadable(user, id);
+  if (!canManage(role)) throw new ForbiddenError("Only the owner can delete this document");
+  const db = await getDb();
+  // Explicit, not reliant on ON DELETE CASCADE (foreign keys may be off on some clients).
+  await db.batch(
+    [
+      { sql: "DELETE FROM shares WHERE document_id = ?", args: [id] },
+      { sql: "DELETE FROM documents WHERE id = ?", args: [id] },
+    ],
+    "write",
+  );
+}
+
+// ---------- sharing ----------
+
+export async function upsertShare(
+  user: User,
+  id: string,
+  email: string,
+  role: ShareRole,
+): Promise<ShareEntry[]> {
+  const parsed = shareBodySchema.safeParse({ email, role });
+  if (!parsed.success) throw new BadRequestError(parsed.error.issues[0].message);
+  const { role: myRole } = await loadReadable(user, id);
+  if (!canManage(myRole)) throw new ForbiddenError("Only the owner can share this document");
+
+  const db = await getDb();
+  const found = await db.execute({
+    sql: "SELECT id FROM users WHERE lower(email) = ?",
+    args: [parsed.data.email],
+  });
+  const target = found.rows[0] as Row | undefined;
+  if (!target) throw new NotFoundError("No user with that email address");
+  const targetId = str(target.id);
+  if (targetId === user.id) throw new BadRequestError("You already own this document");
+
+  await db.execute({
+    sql: `INSERT INTO shares (document_id, user_id, role, created_at) VALUES (?, ?, ?, ?)
+          ON CONFLICT(document_id, user_id) DO UPDATE SET role = excluded.role`,
+    args: [id, targetId, parsed.data.role, nowIso()],
+  });
+  return loadShares(id);
+}
+
+export async function removeShare(
+  user: User,
+  id: string,
+  targetUserId: string,
+): Promise<ShareEntry[]> {
+  const { role } = await loadReadable(user, id);
+  if (!canManage(role)) throw new ForbiddenError("Only the owner can change sharing");
+  const db = await getDb();
+  await db.execute({
+    sql: "DELETE FROM shares WHERE document_id = ? AND user_id = ?",
+    args: [id, targetUserId],
+  });
+  return loadShares(id);
+}
