@@ -1,43 +1,45 @@
-# Video Walkthrough Script (3 to 5 Minutes)
+# Video Walkthrough Script (target 4:30, max 5:00)
 
-Target duration: ~4 minutes. Record on the live deployed URL (`https://ajaia-collab-docs-six.vercel.app`) using two browser windows (normal + private/incognito).
+Record on the live URL `https://ajaia-collab-docs-six.vercel.app` with **two windows side by side**: Window 1 normal (Alice), Window 2 private/incognito (Bob). Have `samples/project-brief.docx` ready on disk. Speak in English. Times are guides.
 
-## 0:00 - 0:25 | Intro & Sign-In as Alice
-- **Action:** Open `https://ajaia-collab-docs-six.vercel.app` in Window 1.
-- **Click:** Select **Alice Chen (`alice@ajaia.test`)** on the user picker.
-- **Say:** "This is a lightweight collaborative document editor built with Next.js, TipTap, SQLite locally, and Neon Postgres in production. It uses simulated sign-in with an HMAC-signed cookie so anyone can test multi-user sharing right away without setting up passwords."
+## 0:00 – 0:20 | Intro and sign-in
+- **Do:** Window 1 → open the URL → pick **Alice Chen**.
+- **Say:** "This is Ajaia Docs, a collaborative document editor modeled on Google Docs. Next.js and TipTap on Vercel, Postgres on Neon. Sign-in is a demo account picker on purpose, so reviewers can test sharing with two users right away."
 
-## 0:25 - 1:15 | Create, Format, Autosave, and Refresh
-- **Action:** On `/documents`, click **New document**.
-- **Click:** Rename the title to `Q1 Launch Plan`.
-- **Click:** In the TipTap editor, type a heading (use **H1** or **H2**), a paragraph with **Bold**, **Italic**, and **Underline** text, and a **Bullet list** or **Ordered list**.
-- **Point out:** The status indicator changing from `Saving` to `Saved`.
-- **Action:** Hard-refresh the browser (`Cmd+R`).
-- **Say:** "Edits debounce and autosave to the database as TipTap HTML. After a full page refresh, both the title and rich formatting stay intact."
+## 0:20 – 1:05 | Create, format, autosave, reload
+- **Do:** **New document** (or Blank template) → rename to `Q1 Launch Plan`.
+- **Do:** Type a heading (style dropdown → Heading 1), a paragraph with **bold / italic / underline**, a bullet list, change **Line spacing** with the dropdown, insert a small table (Insert → Table).
+- **Point out:** status "Saving… → All changes saved", menu bar File / Edit / Insert / Format / Tools / Help.
+- **Do:** Reload (Cmd+R).
+- **Say:** "Everything autosaves, and after a full reload the title and formatting are intact."
 
-## 1:15 - 1:50 | File Upload (.docx)
-- **Action:** Go back to `/documents`. Point out the supported file types note (`.txt`, `.md`, `.docx`, max 2 MB).
-- **Click:** Click **Upload** and choose `samples/project-brief.docx` from the repository's `samples/` folder (which includes real Word headings, lists, bold, italic, and underline; `samples/meeting-notes.md` and `samples/plain-note.txt` are also available).
-- **Action:** Show the newly created editable document opening with converted headings and text.
-- **Say:** "Uploading a `.docx`, `.md`, or `.txt` file converts it on the server via Mammoth or Marked and creates a new editable document owned by the uploader."
+## 1:05 – 1:35 | Import a .docx
+- **Do:** Back to home → point at the supported types note (`.txt`, `.md`, `.docx`, 2 MB) → **Upload** `project-brief.docx`.
+- **Say:** "Uploads become new editable documents. Headings, lists, bold, italic, and underline survive the conversion."
 
-## 1:50 - 2:45 | Sharing: Viewer vs Editor Enforcement
-- **Action:** On `Q1 Launch Plan`, click **Share**.
-- **Click:** Enter `bob@ajaia.test`, select **Viewer**, and submit.
-- **Action:** Switch to Window 2 (incognito) and sign in as **Bob Rivera (`bob@ajaia.test`)**.
-- **Point out:** Bob's `/documents` view clearly separates **Owned by me** from **Shared with me**, showing the **Viewer** badge and owner **Alice Chen**.
-- **Click:** Open `Q1 Launch Plan` as Bob.
-- **Point out:** The read-only banner and disabled editing controls.
-- **Say:** "Permissions are enforced server-side with pure role checks. Viewers cannot edit, and `PATCH` requests from a viewer are rejected with `403`."
-- **Action:** Switch back to Alice in Window 1, open **Share**, and change Bob's role from **Viewer** to **Editor**.
-- **Action:** Switch to Window 2, refresh as Bob, verify the **Editor** badge, make a quick edit, wait for `Saved`, and refresh again to confirm persistence.
+## 1:35 – 2:30 | Sharing and permissions
+- **Do:** Open `Q1 Launch Plan` → **Share** → `bob@ajaia.test` as **Viewer** → Done.
+- **Do:** Window 2 → sign in as **Bob Rivera** → home shows **Shared with me** with the Viewer badge and owner Alice → open it.
+- **Point out:** read-only banner, editing controls disabled.
+- **Say:** "Roles are checked on the server: a viewer's save request gets a 403, and a user with no access gets a 404."
+- **Do:** Window 1 → Share → change Bob to **Editor**. (Optionally show **General access → Anyone with the link**.)
 
-## 2:45 - 3:30 | Collaboration, Tradeoffs, and Scope Cuts
-- **Action:** Briefly open the **Comments** and **History** panels and point out the collaborator **Presence** avatars in the header.
-- **Say:** "Key architectural choices:
-  1. Direct SQL behind a tiny dual SQLite/Postgres adapter instead of an ORM, so reviewers get zero-setup SQLite locally while production runs on Neon Postgres.
-  2. Optimistic concurrency (`409` conflict banner with Reload latest / Keep my version), coalesced version history with non-destructive restore, inline comments, and 5-second heartbeat presence instead of stateful WebSocket CRDTs on serverless Vercel.
-  3. Selective adoption of MIT Tiptap Simple Editor controls rather than copying full-stack clones tied to paid third-party services, while intentionally cutting text headers/footers, print page numbering, and real auth."
+## 2:30 – 3:15 | Real-time co-editing (the highlight)
+- **Do:** Window 2 → reload as Bob (now Editor). Put both windows side by side. Type in Bob's window, then in Alice's.
+- **Point out:** text appearing live in the other window, **named colored cursor**, presence avatars in the header.
+- **Do:** Alice selects a sentence → **Comment** → Bob replies in the comment thread. Open **History** and show a version preview.
+- **Say:** "Real-time editing uses Yjs, a CRDT, synced over short HTTP polling (under a second) into Postgres, so there is no WebSocket server and no paid sync service. If the flag is off, the app falls back to conflict detection with a banner naming the other editor."
 
-## 3:30 - 4:00 | How AI Was Used
-- **Say:** "I used an orchestrator and parallel worker agents to split the API, UI, file import, and deployment work after locking TypeScript contracts first. I actively overruled AI suggestions where they added unnecessary complexity or hit blockers, such as rejecting Drizzle ORM, pivoting from Turso to Neon Postgres with a dual adapter verified against Postgres 16 in Docker, trimming an official Tiptap installer from 163 files down to the 84 controls we needed, rejecting unlicensed or paid-backend clones and taking only MIT ruler and line-height utilities with third-party notices, replacing `dangerouslySetInnerHTML` in History preview with a read-only TipTap editor plus server-side sanitization, fixing toolbar focus-steal and `tidy()` line-break bugs caught by tests, keeping experimental real-time and suggesting modes behind disabled flags pending full verification, and disabling experimental Next.js cache flags. Correctness is verified via TypeScript, 172 Vitest unit tests across 24 files, 107 API and collaboration smoke checks across SQLite and live Neon Postgres, and end-to-end checks on the live deployment."
+## 3:15 – 3:45 | Quick feature tour (pick 3–4, keep it fast)
+- Tools → **Word count**; File → **Page setup** (A4, landscape); Insert → **Image → upload**; File → **Download → Word (.docx)**; home → **search by content**, **Starred**, **Trash**.
+
+## 3:45 – 4:15 | Decisions and scope cuts
+- **Say:** "Key decisions: a tiny SQLite/Postgres adapter instead of an ORM, so it runs locally with zero setup. Big features behind flags, turned on only after testing on a preview build. Only MIT-licensed code; LibreOffice and ONLYOFFICE were used for ideas only because of their GPL and AGPL licenses. Deliberately cut: real authentication, email notifications, headers/footers with page numbers, and Suggesting mode, which is built but off."
+
+## 4:15 – 4:45 | How AI was used
+- **Say:** "I ran this as a team of AI agents: one orchestrator and several parallel workers for backend, editor UI, deployment, QA, and documentation, coordinating through a shared decision log and bug book, which is in the repo under `docs/dev-vault`. I overruled the AI where it added risk: no ORM, switching from Turso to Neon when setup was blocked, rejecting clones tied to paid services, fixing a stored XSS in the history preview, reassigning stalled work, and refusing a late schema change. Every merge had to pass type checks and 172 automated tests, and a QA agent re-tested each production deploy in the browser."
+
+## Recording tips
+- Close other tabs; zoom the browser to 100–110 %; hide bookmarks bar.
+- If real-time lags, wait a moment — it polls for changes about every 0.7 s.
+- Upload as **unlisted** (YouTube) or Loom/Drive link viewable by anyone with the link; check it opens in a private window.
