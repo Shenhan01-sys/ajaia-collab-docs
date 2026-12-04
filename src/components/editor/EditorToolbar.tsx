@@ -1,0 +1,302 @@
+"use client";
+
+// Docs-style toolbar. Marks, lists, alignment, quote, highlight, link and
+// undo/redo come from the Tiptap Simple Editor UI components (MIT); the style,
+// font, size, color, indent and clear-formatting controls are ours.
+import { EditorContext, useEditorState, type Editor } from "@tiptap/react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { BlockquoteButton } from "@/components/tiptap-ui/blockquote-button";
+import { ColorHighlightPopover } from "@/components/tiptap-ui/color-highlight-popover";
+import { LinkPopover } from "@/components/tiptap-ui/link-popover";
+import { ListButton } from "@/components/tiptap-ui/list-button";
+import { MarkButton } from "@/components/tiptap-ui/mark-button";
+import { TextAlignButton } from "@/components/tiptap-ui/text-align-button";
+import { UndoRedoButton } from "@/components/tiptap-ui/undo-redo-button";
+import { Button } from "@/components/tiptap-ui-primitive/button";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/tiptap-ui-primitive/popover";
+import "@/components/tiptap-styles/_variables.scss";
+import "@/components/tiptap-styles/_keyframe-animations.scss";
+
+const FONTS = [
+  { label: "Arial", value: "Arial, Helvetica, sans-serif" },
+  { label: "Georgia", value: "Georgia, serif" },
+  { label: "Times New Roman", value: "'Times New Roman', Times, serif" },
+  { label: "Verdana", value: "Verdana, Geneva, sans-serif" },
+  { label: "Trebuchet MS", value: "'Trebuchet MS', sans-serif" },
+  { label: "Courier New", value: "'Courier New', Courier, monospace" },
+];
+const SIZES = [8, 9, 10, 11, 12, 14, 18, 24, 30, 36, 48];
+const COLORS = [
+  ["Black", "#000000"],
+  ["Dark gray", "#52525b"],
+  ["Gray", "#a1a1aa"],
+  ["Red", "#dc2626"],
+  ["Orange", "#ea580c"],
+  ["Yellow", "#ca8a04"],
+  ["Green", "#16a34a"],
+  ["Teal", "#0d9488"],
+  ["Blue", "#2563eb"],
+  ["Indigo", "#4f46e5"],
+  ["Purple", "#9333ea"],
+  ["Pink", "#db2777"],
+] as const;
+
+const selectClass =
+  "h-8 rounded-md border border-transparent bg-transparent px-1 text-sm hover:bg-zinc-200/60 disabled:opacity-40";
+
+export function EditorToolbar({
+  editor,
+  disabled,
+  onComment,
+}: {
+  editor: Editor;
+  disabled: boolean;
+  onComment: () => void;
+}) {
+  const context = useMemo(() => ({ editor }), [editor]);
+  const linkButton = useRef<HTMLButtonElement>(null);
+
+  // Ctrl/Cmd+K opens the link popover, as in Google Docs.
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k" && editor.isFocused) {
+        e.preventDefault();
+        linkButton.current?.click();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [editor]);
+
+  const state = useEditorState({
+    editor,
+    selector: ({ editor: e }) => {
+      const style = e.getAttributes("textStyle");
+      const item = e.isActive("taskItem") ? "taskItem" : "listItem";
+      return {
+        heading: ([1, 2, 3] as const).find((level) => e.isActive("heading", { level })) ?? 0,
+        font: (style.fontFamily as string | undefined) ?? "",
+        size: (style.fontSize as string | undefined) ?? "",
+        color: (style.color as string | undefined) ?? "",
+        listItem: item,
+        canIndent: e.can().sinkListItem(item),
+        canOutdent: e.can().liftListItem(item),
+      };
+    },
+  });
+
+  const chain = () => editor.chain().focus();
+
+  return (
+    <EditorContext.Provider value={context}>
+      <div
+        role="toolbar"
+        aria-label="Formatting"
+        // Clicking a button must not pull the focus (and typing) out of the text.
+        onMouseDown={(e) => {
+          if ((e.target as Element).closest("button")) e.preventDefault();
+        }}
+        className="flex flex-wrap items-center gap-0.5 rounded-3xl bg-[#edf2fa] px-3 py-1"
+      >
+        {/* A disabled fieldset switches off every control for viewers. */}
+        <fieldset disabled={disabled} className="contents">
+          <UndoRedoButton action="undo" />
+          <UndoRedoButton action="redo" />
+          <Divider />
+          <select
+            aria-label="Text style"
+            title="Text style (Ctrl/⌘ + Alt + 0–3)"
+            className={`${selectClass} w-32`}
+            value={state.heading}
+            onChange={(e) => {
+              const level = Number(e.target.value) as 0 | 1 | 2 | 3;
+              if (level === 0) chain().setParagraph().run();
+              else chain().setHeading({ level }).run();
+            }}
+          >
+            <option value={0}>Normal text</option>
+            <option value={1}>Heading 1</option>
+            <option value={2}>Heading 2</option>
+            <option value={3}>Heading 3</option>
+          </select>
+          <Divider />
+          <select
+            aria-label="Font"
+            title="Font"
+            className={`${selectClass} w-32`}
+            value={state.font}
+            onChange={(e) => {
+              if (e.target.value) chain().setFontFamily(e.target.value).run();
+              else chain().unsetFontFamily().run();
+            }}
+          >
+            <option value="">Default font</option>
+            {FONTS.map((f) => (
+              <option key={f.label} value={f.value}>
+                {f.label}
+              </option>
+            ))}
+            {state.font && !FONTS.some((f) => f.value === state.font) && (
+              <option value={state.font}>{state.font.split(",")[0]}</option>
+            )}
+          </select>
+          <select
+            aria-label="Font size"
+            title="Font size (pt)"
+            className={`${selectClass} w-16`}
+            value={state.size}
+            onChange={(e) => {
+              if (e.target.value) chain().setFontSize(e.target.value).run();
+              else chain().unsetFontSize().run();
+            }}
+          >
+            <option value="">Auto</option>
+            {SIZES.map((s) => (
+              <option key={s} value={`${s}pt`}>
+                {s}
+              </option>
+            ))}
+            {state.size && !SIZES.some((s) => `${s}pt` === state.size) && (
+              <option value={state.size}>{state.size}</option>
+            )}
+          </select>
+          <Divider />
+          <MarkButton type="bold" />
+          <MarkButton type="italic" />
+          <MarkButton type="underline" />
+          <MarkButton type="strike" />
+          <TextColor editor={editor} color={state.color} />
+          <ColorHighlightPopover useColorValue />
+          <LinkPopover ref={linkButton} tooltip="Link" shortcutKeys="mod+k" />
+        </fieldset>
+        <Button
+          type="button"
+          variant="ghost"
+          tooltip="Add comment"
+          aria-label="Add comment"
+          onClick={onComment}
+        >
+          <span className="tiptap-button-text">💬 Comment</span>
+        </Button>
+        <fieldset disabled={disabled} className="contents">
+          <Divider />
+          <TextAlignButton align="left" />
+          <TextAlignButton align="center" />
+          <TextAlignButton align="right" />
+          <TextAlignButton align="justify" />
+          <Divider />
+          <ListButton type="bulletList" />
+          <ListButton type="orderedList" />
+          <ListButton type="taskList" />
+          <TextButton
+            label="Decrease indent"
+            shortcut="shift+tab"
+            disabled={disabled || !state.canOutdent}
+            onClick={() => chain().liftListItem(state.listItem).run()}
+          >
+            ⇤
+          </TextButton>
+          <TextButton
+            label="Increase indent"
+            shortcut="tab"
+            disabled={disabled || !state.canIndent}
+            onClick={() => chain().sinkListItem(state.listItem).run()}
+          >
+            ⇥
+          </TextButton>
+          <BlockquoteButton />
+          <TextButton
+            label="Clear formatting"
+            disabled={disabled}
+            onClick={() => chain().unsetAllMarks().clearNodes().unsetTextAlign().run()}
+          >
+            <span className="line-through">Tx</span>
+          </TextButton>
+        </fieldset>
+      </div>
+    </EditorContext.Provider>
+  );
+}
+
+const Divider = () => <span aria-hidden className="mx-1 h-5 w-px bg-zinc-300" />;
+
+function TextButton({
+  label,
+  shortcut,
+  disabled,
+  onClick,
+  children,
+}: {
+  label: string;
+  shortcut?: string;
+  disabled: boolean;
+  onClick: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <Button
+      type="button"
+      variant="ghost"
+      tooltip={label}
+      shortcutKeys={shortcut}
+      aria-label={label}
+      disabled={disabled}
+      data-disabled={disabled}
+      onClick={onClick}
+    >
+      <span className="tiptap-button-text">{children}</span>
+    </Button>
+  );
+}
+
+function TextColor({ editor, color }: { editor: Editor; color: string }) {
+  const [open, setOpen] = useState(false);
+  const apply = (value: string | null) => {
+    if (value) editor.chain().focus().setColor(value).run();
+    else editor.chain().focus().unsetColor().run();
+    setOpen(false);
+  };
+
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <Button type="button" variant="ghost" aria-label="Text color" title="Text color">
+          <span
+            className="tiptap-button-text border-b-4 leading-4 font-bold"
+            style={{ borderColor: color || "#000000" }}
+          >
+            A
+          </span>
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent>
+        <div className="w-44 rounded-lg border border-zinc-200 bg-white p-2 shadow-lg">
+          <div className="grid grid-cols-6 gap-1">
+            {COLORS.map(([name, value]) => (
+              <button
+                key={value}
+                type="button"
+                aria-label={`${name} text`}
+                title={name}
+                onClick={() => apply(value)}
+                className="h-6 w-6 rounded-full border border-zinc-300 hover:scale-110"
+                style={{ background: value }}
+              />
+            ))}
+          </div>
+          <button
+            type="button"
+            onClick={() => apply(null)}
+            className="mt-2 w-full rounded px-2 py-1 text-left text-sm hover:bg-zinc-100"
+          >
+            Default color
+          </button>
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+}

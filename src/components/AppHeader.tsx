@@ -35,7 +35,7 @@ export function AppHeader({ user }: { user: User | null }) {
 
   return (
     <header className="border-b border-zinc-200 bg-white">
-      <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-2 px-4 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-1.5">
         <Link href={user ? "/documents" : "/"} className="font-semibold">
           Ajaia Docs
         </Link>

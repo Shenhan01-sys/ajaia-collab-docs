@@ -5,12 +5,25 @@ body {
   color: var(--color-zinc-900);
 }
 
+/* The page: US Letter proportions (816 x 1056 px) with ~1in margins. */
+.doc-page {
+  width: 100%;
+  max-width: 816px;
+  margin: 0 auto;
+  background: #fff;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.15);
+}
+
 /* Document typography (no typography plugin installed). */
 .ProseMirror {
-  min-height: 60vh;
-  padding: 3rem clamp(1.25rem, 6vw, 4rem);
-  line-height: 1.65;
+  min-height: 1056px;
+  padding: min(96px, 8vw);
+  font-family: Arial, Helvetica, sans-serif;
+  font-size: 11pt;
+  line-height: 1.5;
+  color: #1f1f1f;
   overflow-wrap: break-word;
+  white-space: pre-wrap;
   outline: none;
 }
 
@@ -21,20 +34,23 @@ body {
 .ProseMirror h1,
 .ProseMirror h2,
 .ProseMirror h3 {
-  font-weight: 700;
   line-height: 1.25;
 }
 
 .ProseMirror h1 {
-  font-size: 1.875rem;
+  font-size: 20pt;
+  font-weight: 700;
 }
 
 .ProseMirror h2 {
-  font-size: 1.5rem;
+  font-size: 16pt;
+  font-weight: 700;
 }
 
 .ProseMirror h3 {
-  font-size: 1.2rem;
+  font-size: 14pt;
+  font-weight: 600;
+  color: #434343;
 }
 
 .ProseMirror ul {
@@ -49,6 +65,30 @@ body {
 
 .ProseMirror ul ul {
   list-style: circle;
+}
+
+.ProseMirror ul[data-type="taskList"] {
+  list-style: none;
+  padding-left: 0.25rem;
+}
+
+.ProseMirror ul[data-type="taskList"] li {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.ProseMirror ul[data-type="taskList"] li > div {
+  flex: 1;
+  min-width: 0;
+}
+
+.ProseMirror ul[data-type="taskList"] li[data-checked="true"] > div {
+  color: var(--color-zinc-500);
+  text-decoration: line-through;
+}
+
+.ProseMirror mark {
+  color: inherit;
 }
 
 .ProseMirror blockquote {
@@ -84,4 +124,8 @@ body {
 
 .ProseMirror hr {
   border-color: var(--color-zinc-300);
+}
+
+.selection {
+  background: rgb(59 130 246 / 0.25);
 }

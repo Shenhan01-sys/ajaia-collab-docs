@@ -1,15 +1,19 @@
 "use client";
 
-import { EditorContent, useEditor } from "@tiptap/react";
-import StarterKit from "@tiptap/starter-kit";
+import { EditorContent, useEditor, useEditorState, type Editor } from "@tiptap/react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
-import { MAX_TITLE_LENGTH, type DocumentDetail } from "@/lib/types";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { MAX_TITLE_LENGTH, type DocumentDetail, type User } from "@/lib/types";
 import { ApiRequestError, api, errorMessage } from "./api";
 import { createSaver, registerSaver, type SaveState } from "./autosave";
+import CommentsPanel from "./comments/CommentsPanel";
+import { EditorToolbar } from "./editor/EditorToolbar";
+import { editorExtensions } from "./editor/extensions";
+import HistoryPanel from "./history/HistoryPanel";
+import PresenceAvatars from "./presence/PresenceAvatars";
+import { usePresence } from "./presence/usePresence";
 import { ShareDialog } from "./ShareDialog";
-import { Toolbar } from "./Toolbar";
 import { ErrorAlert, RoleBadge, button } from "./ui";
 
 type LoadState =
@@ -17,7 +21,7 @@ type LoadState =
   | { kind: "ready"; doc: DocumentDetail }
   | { kind: "error"; status: number; message: string };
 
-export function DocumentEditor({ id }: { id: string }) {
+export function DocumentEditor({ id, currentUser }: { id: string; currentUser: User }) {
   const router = useRouter();
   const [load, setLoad] = useState<LoadState>({ kind: "loading" });
   const [version, setVersion] = useState(0); // bumped to load the latest copy
@@ -64,10 +68,27 @@ export function DocumentEditor({ id }: { id: string }) {
       </div>
     );
   }
-  return <Workspace key={load.doc.id} doc={load.doc} onReload={reload} />;
+  return (
+    <Workspace
+      key={load.doc.id}
+      doc={load.doc}
+      currentUser={currentUser}
+      onReload={reload}
+    />
+  );
 }
 
-function Workspace({ doc, onReload }: { doc: DocumentDetail; onReload: () => void }) {
+type Panel = "comments" | "history" | null;
+
+function Workspace({
+  doc,
+  currentUser,
+  onReload,
+}: {
+  doc: DocumentDetail;
+  currentUser: User;
+  onReload: () => void;
+}) {
   const canEdit = doc.role !== "viewer";
   const [saveState, setSaveState] = useState<SaveState>({ kind: "idle" });
   const [saver] = useState(() => createSaver(doc, setSaveState));
@@ -75,16 +96,12 @@ function Workspace({ doc, onReload }: { doc: DocumentDetail; onReload: () => voi
   const [committedTitle, setCommittedTitle] = useState(doc.title);
   const [shares, setShares] = useState(doc.shares);
   const [sharing, setSharing] = useState(false);
+  const [panel, setPanel] = useState<Panel>(null);
+  const presence = usePresence(doc.id);
   const exportUrl = `/api/documents/${doc.id}/export`;
 
   const editor = useEditor({
-    // All StarterKit nodes stay enabled so imported quotes, code and links survive.
-    extensions: [
-      StarterKit.configure({
-        heading: { levels: [1, 2, 3] },
-        link: { openOnClick: !canEdit },
-      }),
-    ],
+    extensions: editorExtensions({ canEdit }),
     content: doc.content,
     editable: canEdit,
     immediatelyRender: false,
@@ -95,6 +112,50 @@ function Workspace({ doc, onReload }: { doc: DocumentDetail; onReload: () => voi
       if (canEdit) saver.queue({ content: e.getHTML() });
     },
   });
+
+  /** Show a newer server copy in place, keeping the cursor where it was. */
+  const showServerCopy = useCallback(
+    (next: DocumentDetail) => {
+      if (!editor) return;
+      saver.adopt(next);
+      setTitle(next.title);
+      setCommittedTitle(next.title);
+      if (next.content !== editor.getHTML()) {
+        const { from, to } = editor.state.selection;
+        editor
+          .chain()
+          .setMeta("addToHistory", false) // Undo must not revert other people
+          .setContent(next.content, { emitUpdate: false })
+          .run();
+        const end = editor.state.doc.content.size;
+        editor.commands.setTextSelection({ from: Math.min(from, end), to: Math.min(to, end) });
+      }
+      setSaveState({ kind: "idle" });
+    },
+    [editor, saver],
+  );
+
+  // Live update: the presence heartbeat reports a newer version of the document.
+  const remoteUpdatedAt = presence.remoteUpdatedAt;
+  useEffect(() => {
+    const isNewer = () =>
+      remoteUpdatedAt !== null && saver.idle() && remoteUpdatedAt > saver.serverUpdatedAt();
+    if (!editor || !isNewer()) return;
+    let cancelled = false;
+    api<DocumentDetail>(`/api/documents/${doc.id}`)
+      .then((next) => {
+        // The user may have started typing while we were fetching.
+        if (cancelled || !isNewer()) return;
+        if (next.role !== doc.role) onReload();
+        else showServerCopy(next);
+      })
+      .catch((e) => {
+        if (!cancelled && e instanceof ApiRequestError && e.status === 404) onReload();
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [remoteUpdatedAt, editor, saver, doc.id, doc.role, onReload, showServerCopy]);
 
   useEffect(() => {
     const unregister = registerSaver(saver);
@@ -112,13 +173,27 @@ function Workspace({ doc, onReload }: { doc: DocumentDetail; onReload: () => voi
     };
   }, [saver]);
 
-  /** Inline rename, saved on blur or Enter through the same queue as the text. */
-  function commitTitle(raw: string) {
+  const getSelectedText = useCallback(() => {
+    if (!editor) return "";
+    const { from, to } = editor.state.selection;
+    return editor.state.doc.textBetween(from, to, " ");
+  }, [editor]);
+
+  /**
+   * Inline rename. Typing is queued like the text (debounced, flushed when the
+   * page closes); blur or Enter saves at once.
+   */
+  function typeTitle(raw: string) {
+    setTitle(raw);
     const next = raw.trim();
-    setTitle(next || committedTitle);
     if (!next || next === committedTitle) return;
     setCommittedTitle(next);
     saver.queue({ title: next });
+  }
+
+  function commitTitle(raw: string) {
+    typeTitle(raw);
+    setTitle(raw.trim() || committedTitle);
     void saver.flush();
   }
 
@@ -136,62 +211,82 @@ function Workspace({ doc, onReload }: { doc: DocumentDetail; onReload: () => voi
     setCommittedTitle(saver.serverTitle());
   }
 
+  const togglePanel = (next: Exclude<Panel, null>) =>
+    setPanel((current) => (current === next ? null : next));
+
   return (
-    <div className="mx-auto w-full max-w-[800px] px-4 py-6">
-      <div className="flex items-center justify-between gap-3 text-sm">
-        <Link
-          href="/documents"
-          className="text-blue-700 hover:underline"
-          onClick={(e) => {
-            if (
-              saveState.kind === "conflict" &&
-              !window.confirm("Your changes are not saved. Leave and discard them?")
-            ) {
-              e.preventDefault();
-            }
-          }}
-        >
-          ← All documents
-        </Link>
-        <div className="flex items-center gap-3">
-          {canEdit && <SaveIndicator state={saveState} />}
-          <a
-            href={exportUrl}
-            download
-            className={button.secondary}
+    <div className="flex h-full flex-col">
+      <div className="border-b border-zinc-200 bg-white px-3 pt-2 pb-1">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <Link
+            href="/documents"
+            aria-label="All documents"
+            title="All documents"
+            className="rounded-full px-2 py-1 text-lg text-blue-700 hover:bg-zinc-100"
             onClick={(e) => {
-              // Save pending text first so the file matches what is on screen.
-              e.preventDefault();
-              // eslint-disable-next-line @next/next/no-location-assign-relative-destination
-              void saver.flush().then(() => window.location.assign(exportUrl));
+              if (
+                saveState.kind === "conflict" &&
+                !window.confirm("Your changes are not saved. Leave and discard them?")
+              ) {
+                e.preventDefault();
+              }
             }}
           >
-            Export .md
-          </a>
-        </div>
-      </div>
-
-      <div className="mt-3 flex items-start gap-3">
-        <Title
-          value={title}
-          saved={committedTitle}
-          readOnly={!canEdit}
-          onChange={setTitle}
-          onCommit={commitTitle}
-        />
-        <span className="mt-2">
+            ←
+          </Link>
+          <Title
+            value={title}
+            saved={committedTitle}
+            readOnly={!canEdit}
+            onChange={typeTitle}
+            onCommit={commitTitle}
+          />
           <RoleBadge role={doc.role} />
-        </span>
-        {doc.role === "owner" && (
-          <button type="button" className={`${button.primary} mt-0.5`} onClick={() => setSharing(true)}>
-            Share
-          </button>
+          {canEdit && <SaveIndicator state={saveState} />}
+          <div className="ml-auto flex items-center gap-2">
+            <PresenceAvatars users={presence.active} currentUserId={currentUser.id} />
+            <button
+              type="button"
+              className={button.secondary}
+              aria-pressed={panel !== null}
+              onClick={() => setPanel((current) => (current ? null : "comments"))}
+            >
+              {panel ? "Hide panel" : canEdit ? "Comments & history" : "Comments"}
+            </button>
+            <a
+              href={exportUrl}
+              download
+              className={button.secondary}
+              onClick={(e) => {
+                // Save pending text first so the file matches what is on screen.
+                e.preventDefault();
+                // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+                void saver.flush().then(() => window.location.assign(exportUrl));
+              }}
+            >
+              Export .md
+            </a>
+            {doc.role === "owner" && (
+              <button type="button" className={button.primary} onClick={() => setSharing(true)}>
+                Share
+              </button>
+            )}
+          </div>
+        </div>
+        {editor && (
+          <div className="mt-1">
+            <EditorToolbar
+              editor={editor}
+              disabled={!canEdit}
+              onComment={() => setPanel("comments")}
+            />
+          </div>
         )}
       </div>
 
       {doc.role !== "owner" && (
         <p
-          className={`mt-2 rounded-md border px-3 py-2 text-sm ${
+          className={`border-b px-4 py-1.5 text-sm ${
             canEdit
               ? "border-emerald-200 bg-emerald-50 text-emerald-900"
               : "border-amber-300 bg-amber-50 text-amber-900"
@@ -202,50 +297,88 @@ function Workspace({ doc, onReload }: { doc: DocumentDetail; onReload: () => voi
             : `View only — shared by ${doc.owner.name}`}
         </p>
       )}
-
+      {saveState.kind === "conflict" && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center gap-3 border-b border-amber-400 bg-amber-50 px-4 py-2 text-sm text-amber-950"
+        >
+          <p className="min-w-60 flex-1">
+            <strong className="block">
+              Someone else edited this document while you were typing.
+            </strong>
+            Autosave is paused. Reload latest drops your unsaved changes. Keep my version
+            replaces their text with the text you see here.
+          </p>
+          <button type="button" className={button.primary} onClick={reloadLatest}>
+            Reload latest
+          </button>
+          <button type="button" className={button.secondary} onClick={keepMine}>
+            Keep my version
+          </button>
+        </div>
+      )}
       {saveState.kind === "failed" && (
-        <div className="mt-2">
+        <div className="px-4 py-2">
           <ErrorAlert
             message={`Your latest changes were not saved: ${saveState.message}. Copy anything you need before leaving this page.`}
           />
         </div>
       )}
 
-      {editor && canEdit && (
-        <div className="sticky top-0 z-10 mt-3 space-y-2 bg-zinc-100 py-1">
-          {saveState.kind === "conflict" && (
-            <div
-              role="alert"
-              className="rounded-md border border-amber-400 bg-amber-50 px-3 py-2 text-sm text-amber-950"
-            >
-              <p className="font-semibold">
-                Someone else edited this document while you were typing.
-              </p>
-              <p>
-                Autosave is paused. Reload latest drops your unsaved changes. Keep my
-                version replaces their text with the text you see here.
-              </p>
-              <div className="mt-2 flex gap-2">
-                <button type="button" className={button.primary} onClick={reloadLatest}>
-                  Reload latest
-                </button>
-                <button type="button" className={button.secondary} onClick={keepMine}>
-                  Keep my version
-                </button>
-              </div>
-            </div>
-          )}
-          <Toolbar editor={editor} />
+      <div className="relative flex min-h-0 flex-1">
+        <div className="min-w-0 flex-1 overflow-auto bg-[#f1f3f4] px-3 py-5">
+          <div className="doc-page">
+            {editor ? (
+              <EditorContent editor={editor} />
+            ) : (
+              <p className="p-12 text-sm text-zinc-500">Loading editor…</p>
+            )}
+          </div>
         </div>
-      )}
-
-      <div className="mt-3 rounded-sm border border-zinc-200 bg-white shadow-sm">
-        {editor ? (
-          <EditorContent editor={editor} />
-        ) : (
-          <p className="p-12 text-sm text-zinc-500">Loading editor…</p>
+        {panel && (
+          <aside
+            aria-label="Document panel"
+            className="absolute inset-y-0 right-0 z-20 flex w-80 max-w-full flex-col border-l border-zinc-200 bg-white shadow-lg lg:static lg:shadow-none"
+          >
+            <div role="tablist" className="flex border-b border-zinc-200 text-sm">
+              <PanelTab label="Comments" active={panel === "comments"} onClick={() => togglePanel("comments")} />
+              {canEdit && (
+                <PanelTab label="History" active={panel === "history"} onClick={() => togglePanel("history")} />
+              )}
+              <button
+                type="button"
+                aria-label="Close panel"
+                className="ml-auto px-3 text-lg text-zinc-500 hover:bg-zinc-100"
+                onClick={() => setPanel(null)}
+              >
+                ×
+              </button>
+            </div>
+            <div className="min-h-0 flex-1 overflow-auto">
+              {panel === "comments" && (
+                <CommentsPanel
+                  documentId={doc.id}
+                  currentUser={currentUser}
+                  role={doc.role}
+                  getSelectedText={getSelectedText}
+                />
+              )}
+              {panel === "history" && canEdit && (
+                <HistoryPanel
+                  documentId={doc.id}
+                  role={doc.role}
+                  onRestored={(restored) => {
+                    saver.discard();
+                    showServerCopy(restored);
+                  }}
+                />
+              )}
+            </div>
+          </aside>
         )}
       </div>
+
+      {editor && <StatusBar editor={editor} />}
 
       {sharing && (
         <ShareDialog
@@ -258,6 +391,48 @@ function Workspace({ doc, onReload }: { doc: DocumentDetail; onReload: () => voi
         />
       )}
     </div>
+  );
+}
+
+function StatusBar({ editor }: { editor: Editor }) {
+  const counts = useEditorState({
+    editor,
+    selector: ({ editor: e }) => ({
+      words: e.storage.characterCount.words() as number,
+      characters: e.storage.characterCount.characters() as number,
+    }),
+  });
+  return (
+    <div className="flex justify-end gap-4 border-t border-zinc-200 bg-white px-4 py-1 text-xs text-zinc-500">
+      <span>{counts.words} words</span>
+      <span>{counts.characters} characters</span>
+    </div>
+  );
+}
+
+function PanelTab({
+  label,
+  active,
+  onClick,
+}: {
+  label: string;
+  active: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      role="tab"
+      aria-selected={active}
+      onClick={() => {
+        if (!active) onClick();
+      }}
+      className={`border-b-2 px-4 py-2 font-medium ${
+        active ? "border-blue-600 text-blue-700" : "border-transparent text-zinc-600"
+      }`}
+    >
+      {label}
+    </button>
   );
 }
 
@@ -274,26 +449,30 @@ function Title({
   onChange: (value: string) => void;
   onCommit: (value: string) => void;
 }) {
+  const before = useRef(saved); // title when editing started, for Escape
+
   return (
-    <div className="min-w-0 flex-1">
+    <div className="w-80 max-w-full min-w-0">
       <input
         aria-label="Document title"
         value={value}
         readOnly={readOnly}
         maxLength={MAX_TITLE_LENGTH}
         onChange={(e) => onChange(e.target.value)}
+        onFocus={() => {
+          before.current = saved;
+        }}
         onBlur={(e) => {
-          if (!readOnly) onCommit(e.target.value);
+          if (!readOnly) onCommit(e.target.value.trim() ? e.target.value : before.current);
         }}
         onKeyDown={(e) => {
           if (e.key === "Enter") e.currentTarget.blur();
           if (e.key === "Escape") {
-            e.currentTarget.value = saved; // blur reads the DOM value
-            onChange(saved);
+            e.currentTarget.value = before.current; // blur reads the DOM value
             e.currentTarget.blur();
           }
         }}
-        className={`w-full rounded-md border border-transparent bg-transparent px-2 py-1 text-2xl font-semibold ${
+        className={`w-full rounded-md border border-transparent bg-transparent px-2 py-0.5 text-lg font-medium ${
           readOnly ? "" : "hover:border-zinc-300 focus:border-blue-500 focus:bg-white"
         }`}
       />
@@ -303,9 +482,9 @@ function Title({
 
 function SaveIndicator({ state }: { state: SaveState }) {
   const text = {
-    idle: "Changes save automatically",
+    idle: "All changes saved",
     saving: "Saving…",
-    saved: "Saved",
+    saved: "All changes saved",
     retrying: "Couldn't save — retrying",
     conflict: "Not saved — edit conflict",
     failed: "Couldn't save",

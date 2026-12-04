@@ -32,6 +32,12 @@ export interface Saver {
   overwrite(content: string): Promise<void>;
   /** Title of the last server version we saw. */
   serverTitle(): string;
+  /** updatedAt of the last server version we saw. */
+  serverUpdatedAt(): string;
+  /** True when nothing is unsaved, so a newer server copy can replace ours. */
+  idle(): boolean;
+  /** Take over a newer server version that the editor now shows. */
+  adopt(doc: DocumentDetail): void;
   /** For `pagehide`: fire a request that outlives the page. */
   flushOnExit(): void;
   /** True when leaving now could lose work. */
@@ -53,6 +59,7 @@ export function createSaver(
   // The last server version we know about. A null base means "overwrite".
   let base: string | null = doc.updatedAt;
   let known = { title: doc.title, content: doc.content };
+  let seenAt = doc.updatedAt;
 
   const url = `/api/documents/${encodeURIComponent(doc.id)}`;
   const body = (patch: Patch) => (base ? { ...patch, baseUpdatedAt: base } : patch);
@@ -66,6 +73,7 @@ export function createSaver(
 
   function accept(saved: DocumentDetail) {
     base = saved.updatedAt;
+    seenAt = saved.updatedAt;
     known = { title: saved.title, content: saved.content };
   }
 
@@ -146,6 +154,9 @@ export function createSaver(
       return flush();
     },
     serverTitle: () => known.title,
+    serverUpdatedAt: () => seenAt,
+    idle: () => !inFlight && pending === null && !conflicted,
+    adopt: accept,
     flushOnExit() {
       // A request already on its way uses keepalive and finishes by itself.
       if (conflicted || sending || !pending || !fitsKeepalive(pending)) return;
