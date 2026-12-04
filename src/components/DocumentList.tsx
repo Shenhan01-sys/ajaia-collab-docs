@@ -171,7 +171,8 @@ export function DocumentList() {
                 <label className="text-xs font-medium text-zinc-600">Sort by<select value={sort} onChange={e => setSort(e.target.value)} className="mt-1 block rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900"><option value="modified">Last modified</option><option value="title">Title A–Z</option></select></label>
               </div>
             </div>
-            <Section documents={[...data.owned, ...data.shared].filter(doc => (ownership === "anyone" || (ownership === "owned" ? doc.role === "owner" : doc.role !== "owner")) && doc.title.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())).sort((a, b) => sort === "title" ? a.title.localeCompare(b.title) : Date.parse(b.updatedAt) - Date.parse(a.updatedAt))} onDelete={setToDelete} />
+            {ownership !== "shared" && <Section title="Owned by me" documents={data.owned.filter(doc => doc.title.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())).sort((a, b) => sort === "title" ? a.title.localeCompare(b.title) : Date.parse(b.updatedAt) - Date.parse(a.updatedAt))} onDelete={setToDelete} />}
+            {ownership !== "owned" && <Section title="Shared with me" documents={data.shared.filter(doc => doc.title.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())).sort((a, b) => sort === "title" ? a.title.localeCompare(b.title) : Date.parse(b.updatedAt) - Date.parse(a.updatedAt))} onDelete={setToDelete} />}
           </section>
         </>
       )}
@@ -201,15 +202,17 @@ export function DocumentList() {
   );
 }
 
-function Section({ documents, onDelete }: {
+function Section({ title, documents, onDelete }: {
+  title: string;
   documents: DocumentSummary[];
   onDelete: (doc: DocumentSummary) => void;
 }) {
   return (
-    <div className="mt-4">
+    <section className="mt-6" aria-label={title}>
+      <div className="mb-2 flex items-center justify-between gap-3"><h3 className="text-sm font-semibold text-zinc-700">{title} · {documents.length}</h3><span className="w-28 text-xs font-medium text-zinc-500 sm:w-36">Owner</span></div>
       {documents.length === 0 ? (
         <p className="rounded-lg border border-dashed border-zinc-300 bg-white/60 px-4 py-6 text-center text-sm text-zinc-500">
-          No documents match. Create a document, upload a file, or change your filters.
+          {title === "Owned by me" ? "No owned documents match. Create a document, upload a file, or change your search." : "No shared documents match. Documents shared with you appear here."}
         </p>
       ) : (
         <ul className="divide-y divide-zinc-200 rounded-lg border border-zinc-200 bg-white">
@@ -221,6 +224,7 @@ function Section({ documents, onDelete }: {
               >
                 <span className="flex items-center gap-2">
                   <span className="truncate font-medium">{doc.title}</span>
+                  {doc.role !== "owner" && <svg aria-label="Shared document" role="img" className="h-4 w-4 shrink-0 text-zinc-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><circle cx="9" cy="8" r="3" /><path d="M3.5 19v-1a5.5 5.5 0 0 1 11 0v1M16 5.5a3 3 0 0 1 0 5.8M16 13a5 5 0 0 1 4.5 5v1" /></svg>}
                   <RoleBadge role={doc.role} />
                 </span>
                 <span className="block text-xs text-zinc-500">
@@ -228,6 +232,7 @@ function Section({ documents, onDelete }: {
                   {doc.role !== "owner" && ` · Shared by ${doc.owner.name}`}
                 </span>
               </Link>
+              <span className="w-20 shrink-0 truncate text-sm text-zinc-600 sm:w-28" aria-label={`Owner: ${doc.role === "owner" ? "me" : doc.owner.name}`}>{doc.role === "owner" ? "me" : doc.owner.name}</span>
               {doc.role === "owner" && (
                 <button
                   type="button"
@@ -242,6 +247,6 @@ function Section({ documents, onDelete }: {
           ))}
         </ul>
       )}
-    </div>
+    </section>
   );
 }
