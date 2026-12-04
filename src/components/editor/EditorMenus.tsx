@@ -11,6 +11,7 @@ import { Modal, button } from "../ui";
 import { MenuBar, type Menu, type MenuItem } from "./MenuBar";
 import { SpecialCharactersModal } from "./SpecialCharactersModal";
 import { applyCaseTransform, formatTodayDate } from "./textTools";
+import { applyCaseTransform, formatTodayDate } from "./textTools";
 import { getWordCountReport, type WordCountReport } from "./wordCount";
 
 export interface EditorMenusProps {
@@ -165,6 +166,7 @@ export function EditorMenus(props: EditorMenusProps) {
         edit("Page break", () => chain().insertPageBreak().run()),
         edit("Table of contents", () => chain().insertTableOfContents().run()),
         edit("Special characters", () => setCharsOpen(true)),
+        edit("Date", () => chain().insertContent(formatTodayDate()).run()),
         edit("Date", () => chain().insertContent(formatTodayDate()).run()),
         "separator",
         { label: "Comment", onSelect: props.onComment },

@@ -4,6 +4,7 @@ import { getSchema } from "@tiptap/core";
 import { editorExtensions } from "@/components/editor/extensions";
 import { applyFormatMarks, captureFormatMarks } from "@/components/editor/formatPainter";
 import { SPECIAL_CHARACTERS } from "@/components/editor/SpecialCharactersModal";
+import { formatTodayDate, transformCase } from "@/components/editor/textTools";
 
 function stateFromHtml(html: string) {
   const schema = getSchema(editorExtensions({ canEdit: true }));
@@ -75,5 +76,18 @@ describe("SPECIAL_CHARACTERS", () => {
     for (const expected of ["→", "©", "™", "°", "±", "✓", "•", "—"]) {
       expect(chars.has(expected)).toBe(true);
     }
+  });
+});
+
+describe("textTools", () => {
+  it("transforms lowercase, UPPERCASE, and Title Case including hyphenated words", () => {
+    expect(transformCase("Hello WORLD", "lower")).toBe("hello world");
+    expect(transformCase("Hello world", "upper")).toBe("HELLO WORLD");
+    expect(transformCase("hello FIRST-class \"world\"", "title")).toBe('Hello First-Class "World"');
+  });
+
+  it("formats today's date in locale medium style", () => {
+    const out = formatTodayDate(new Date("2026-12-05T10:00:00Z"), "en-US");
+    expect(out).toBe("Dec 5, 2026");
   });
 });
