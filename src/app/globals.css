@@ -130,6 +130,34 @@ body {
   background: rgb(59 130 246 / 0.25);
 }
 
+.ProseMirror table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+}
+
+.ProseMirror th,
+.ProseMirror td {
+  border: 1px solid var(--color-zinc-400);
+  padding: 4px 8px;
+  vertical-align: top;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.ProseMirror th {
+  background: var(--color-zinc-100);
+  font-weight: 600;
+}
+
+.ProseMirror :is(th, td) > * + * {
+  margin-top: 0.25em;
+}
+
+.ProseMirror .selectedCell {
+  background: var(--color-blue-100);
+}
+
 /* "Download as PDF": print only the page itself. */
 @media print {
   @page {
@@ -151,6 +179,10 @@ body {
 
   .print-hide {
     display: none !important;
+  }
+
+  .ProseMirror tr {
+    break-inside: avoid;
   }
 
   .doc-page {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { ShareEntry, ShareRole, User } from "@/lib/types";
 import { api, errorMessage } from "./api";
 import { ErrorAlert, Modal, button } from "./ui";
@@ -25,7 +25,25 @@ export function ShareDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
   const base = `/api/documents/${documentId}/shares`;
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = setTimeout(() => setToast(null), 2500);
+    return () => clearTimeout(timer);
+  }, [toast]);
+
+  async function copyLink() {
+    const url = `${window.location.origin}/documents/${documentId}`;
+    setError(null);
+    try {
+      await navigator.clipboard.writeText(url);
+      setToast("Link copied");
+    } catch {
+      setError(`Couldn't copy the link. Copy it by hand: ${url}`);
+    }
+  }
 
   async function run(request: () => Promise<ShareEntry[]>, done: string) {
     setBusy(true);
@@ -140,6 +158,24 @@ export function ShareDialog({
       {shares.length === 0 && (
         <p className="text-sm text-zinc-500">Not shared with anyone yet.</p>
       )}
+
+      <div className="mt-4 flex flex-wrap items-center gap-3 border-t border-zinc-200 pt-4">
+        <button type="button" className={button.secondary} onClick={() => void copyLink()}>
+          Copy link
+        </button>
+        <p className="text-xs text-zinc-500">Only people with access can open this link</p>
+      </div>
+      {/* Inside the dialog so it shows above the backdrop. */}
+      <div
+        role="status"
+        className="pointer-events-none fixed inset-x-0 bottom-6 flex justify-center"
+      >
+        {toast && (
+          <span className="rounded-md bg-zinc-900 px-4 py-2 text-sm text-white shadow-lg">
+            {toast}
+          </span>
+        )}
+      </div>
     </Modal>
   );
 }

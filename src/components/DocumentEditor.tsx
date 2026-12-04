@@ -334,7 +334,8 @@ function Workspace({
           />
         )}
         {editor && (
-          <div className="mt-1">
+          // Positioned so the table bar can float under the toolbar.
+          <div className="relative mt-1">
             <EditorToolbar
               editor={editor}
               disabled={!canEdit}

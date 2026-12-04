@@ -35,6 +35,7 @@ const SHORTCUTS: [string, string][] = [
   ["Quote", "Ctrl/⌘ + Shift + B"],
   ["Align left, center, right, justify", "Ctrl/⌘ + Shift + L, E, R, J"],
   ["Indent or outdent a list item", "Tab / Shift + Tab"],
+  ["Next or previous table cell", "Tab / Shift + Tab"],
   ["Undo / Redo", "Ctrl/⌘ + Z / Ctrl/⌘ + Shift + Z"],
   ["Select all", "Ctrl/⌘ + A"],
   ["Print or save as PDF", "Ctrl/⌘ + P"],
@@ -66,12 +67,15 @@ export function EditorMenus(props: EditorMenusProps) {
     onSelect: run,
   });
 
-  const openLink = () =>
-    // The link popover belongs to the toolbar button; open it after the menu closes.
+  // Link and table pickers belong to toolbar buttons; open them after the menu closes.
+  const openFromToolbar = (label: string) =>
     setTimeout(() => {
-      document
-        .querySelector<HTMLButtonElement>('[role="toolbar"] button[aria-label="Link"]')
-        ?.click();
+      const button = document.querySelector<HTMLButtonElement>(
+        `[role="toolbar"] button[aria-label="${label}"]`,
+      );
+      // On phones the toolbar scrolls sideways, so bring the button into view first.
+      button?.scrollIntoView({ block: "nearest", inline: "center" });
+      button?.click();
     }, 0);
 
   const getMenus = (): Menu[] => [
@@ -112,7 +116,12 @@ export function EditorMenus(props: EditorMenusProps) {
     {
       label: "Insert",
       items: [
-        edit("Link", openLink, "Ctrl/⌘ K"),
+        edit("Link", () => openFromToolbar("Link"), "Ctrl/⌘ K"),
+        {
+          label: "Table",
+          disabled: readOnly || editor.isActive("table"),
+          onSelect: () => openFromToolbar("Insert table"),
+        },
         edit("Checklist", () => chain().toggleTaskList().run()),
         edit("Horizontal line", () => chain().setHorizontalRule().run()),
         "separator",

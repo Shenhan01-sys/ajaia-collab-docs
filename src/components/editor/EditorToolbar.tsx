@@ -18,6 +18,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/tiptap-ui-primitive/popover";
+import { InsertTableButton, TableBar } from "./TableTools";
 import "@/components/tiptap-styles/_variables.scss";
 import "@/components/tiptap-styles/_keyframe-animations.scss";
 
@@ -85,6 +86,7 @@ export function EditorToolbar({
         listItem: item,
         canIndent: e.can().sinkListItem(item),
         canOutdent: e.can().liftListItem(item),
+        inTable: e.isActive("table"),
       };
     },
   });
@@ -173,6 +175,8 @@ export function EditorToolbar({
           <TextColor editor={editor} color={state.color} />
           <ColorHighlightPopover useColorValue />
           <LinkPopover ref={linkButton} tooltip="Link" shortcutKeys="mod+k" />
+          {/* Tables cannot be nested from here. */}
+          <InsertTableButton editor={editor} disabled={disabled || state.inTable} />
         </fieldset>
         <Button
           type="button"
@@ -219,6 +223,7 @@ export function EditorToolbar({
           </TextButton>
         </fieldset>
       </div>
+      {state.inTable && !disabled && <TableBar editor={editor} />}
     </EditorContext.Provider>
   );
 }
