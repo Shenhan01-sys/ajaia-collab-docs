@@ -25,11 +25,13 @@ export function PATCH(req: Request, { params }: Ctx) {
   });
 }
 
-export function DELETE(_req: Request, { params }: Ctx) {
+export function DELETE(req: Request, { params }: Ctx) {
   return handle(async () => {
     const user = await requireUser();
     const { id } = await params;
-    await deleteDocument(user, id);
+    const param = new URL(req.url).searchParams.get("permanent");
+    const permanent = param === "1" || param === "true";
+    await deleteDocument(user, id, { permanent });
     return new NextResponse(null, { status: 204 });
   });
 }

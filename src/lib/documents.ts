@@ -124,28 +124,41 @@ async function loadShares(documentId: string): Promise<ShareEntry[]> {
   }));
 }
 
+export interface TrashedDocument {
+  id: string;
+  title: string;
+  updatedAt: string;
+  deletedAt: string;
+  owner: User;
+  role: "owner";
+}
+
 interface Loaded {
   row: Row;
   role: Role | null;
+  trashedAt: string | null;
 }
 
-/** Loads a document and the caller's effective role on it. null = no such document. */
-async function load(user: User, id: string): Promise<Loaded | null> {
+/** Loads a document and the caller's effective role on it. null = no such document (or trashed). */
+async function load(user: User, id: string, includeTrashed = false): Promise<Loaded | null> {
   const db = await getDb();
   const res = await db.execute({
     sql: `SELECT d.*, ${OWNER_COLS},
                  (SELECT role FROM shares WHERE document_id = d.id AND user_id = ?) AS share_role,
-                 (SELECT role FROM link_access WHERE document_id = d.id) AS link_role
+                 (SELECT role FROM link_access WHERE document_id = d.id) AS link_role,
+                 (SELECT deleted_at FROM trash WHERE document_id = d.id) AS trashed_at
           FROM documents d JOIN users o ON o.id = d.owner_id
           WHERE d.id = ?`,
     args: [user.id, id],
   });
   const row = res.rows[0] as Row | undefined;
   if (!row) return null;
+  const trashedAt = row.trashed_at == null ? null : str(row.trashed_at);
+  if (trashedAt != null && !includeTrashed) return null;
   const shareRole = row.share_role == null ? null : (str(row.share_role) as ShareRole);
   const linkRole = row.link_role == null ? null : (str(row.link_role) as ShareRole);
   const role = resolveRole(user.id, { ownerId: str(row.owner_id) }, shareRole, linkRole);
-  return { row, role };
+  return { row, role, trashedAt };
 }
 
 /** Like load, but hides documents the user cannot read behind a 404. */
@@ -179,7 +192,9 @@ export async function listDocuments(user: User): Promise<DocumentListResponse> {
   const owned = await db.execute({
     sql: `SELECT d.id, d.title, d.updated_at, ${OWNER_COLS}
           FROM documents d JOIN users o ON o.id = d.owner_id
-          WHERE d.owner_id = ? ORDER BY d.updated_at DESC`,
+          WHERE d.owner_id = ?
+            AND NOT EXISTS (SELECT 1 FROM trash t WHERE t.document_id = d.id)
+          ORDER BY d.updated_at DESC`,
     args: [user.id],
   });
   // Explicit shares, with the role raised when the link gives more than the share.
@@ -190,7 +205,8 @@ export async function listDocuments(user: User): Promise<DocumentListResponse> {
           JOIN documents d ON d.id = s.document_id
           JOIN users o ON o.id = d.owner_id
           LEFT JOIN link_access l ON l.document_id = d.id
-          WHERE s.user_id = ?`,
+          WHERE s.user_id = ?
+            AND NOT EXISTS (SELECT 1 FROM trash t WHERE t.document_id = d.id)`,
     args: [user.id],
   });
   // Documents opened through a link that is still on, without an explicit share.
@@ -201,7 +217,8 @@ export async function listDocuments(user: User): Promise<DocumentListResponse> {
           JOIN documents d ON d.id = v.document_id
           JOIN users o ON o.id = d.owner_id
           WHERE v.user_id = ? AND d.owner_id <> ?
-            AND NOT EXISTS (SELECT 1 FROM shares s WHERE s.document_id = d.id AND s.user_id = v.user_id)`,
+            AND NOT EXISTS (SELECT 1 FROM shares s WHERE s.document_id = d.id AND s.user_id = v.user_id)
+            AND NOT EXISTS (SELECT 1 FROM trash t WHERE t.document_id = d.id)`,
     args: [user.id, user.id],
   });
   const sharedRows = [
@@ -301,16 +318,44 @@ export async function updateDocument(
   return updated;
 }
 
-export async function deleteDocument(user: User, id: string): Promise<void> {
-  const { role } = await loadReadable(user, id);
-  if (!canManage(role)) throw new ForbiddenError("Only the owner can delete this document");
+export async function deleteDocument(
+  user: User,
+  id: string,
+  options?: { permanent?: boolean },
+): Promise<void> {
+  const loaded = await load(user, id, true);
+  if (!loaded || !canRead(loaded.role)) throw new NotFoundError();
+  if (!canManage(loaded.role)) {
+    if (loaded.trashedAt != null) throw new NotFoundError();
+    throw new ForbiddenError("Only the owner can delete this document");
+  }
   const db = await getDb();
+  if (!options?.permanent) {
+    await db.batch(
+      [
+        {
+          sql: `INSERT INTO trash (document_id, deleted_at, deleted_by) VALUES (?, ?, ?)
+                ON CONFLICT(document_id) DO UPDATE SET deleted_at = excluded.deleted_at, deleted_by = excluded.deleted_by`,
+          args: [id, nowIso(), user.id],
+        },
+        { sql: "DELETE FROM yjs_updates WHERE document_id = ?", args: [id] },
+        { sql: "DELETE FROM awareness WHERE document_id = ?", args: [id] },
+        { sql: "DELETE FROM presence WHERE document_id = ?", args: [id] },
+      ],
+      "write",
+    );
+    return;
+  }
   // Explicit, not reliant on ON DELETE CASCADE (foreign keys may be off on some clients).
   await db.batch(
     [
+      { sql: "DELETE FROM trash WHERE document_id = ?", args: [id] },
       { sql: "DELETE FROM shares WHERE document_id = ?", args: [id] },
       { sql: "DELETE FROM link_access WHERE document_id = ?", args: [id] },
       { sql: "DELETE FROM link_visits WHERE document_id = ?", args: [id] },
+      { sql: "DELETE FROM page_settings WHERE document_id = ?", args: [id] },
+      { sql: "DELETE FROM comments WHERE document_id = ?", args: [id] },
+      { sql: "DELETE FROM versions WHERE document_id = ?", args: [id] },
       { sql: "DELETE FROM yjs_updates WHERE document_id = ?", args: [id] },
       { sql: "DELETE FROM awareness WHERE document_id = ?", args: [id] },
       { sql: "DELETE FROM presence WHERE document_id = ?", args: [id] },
@@ -318,6 +363,41 @@ export async function deleteDocument(user: User, id: string): Promise<void> {
     ],
     "write",
   );
+}
+
+/** Lists documents in Trash owned by the caller, newest deleted first. */
+export async function listTrash(user: User): Promise<TrashedDocument[]> {
+  const db = await getDb();
+  const res = await db.execute({
+    sql: `SELECT d.id, d.title, d.updated_at, t.deleted_at, ${OWNER_COLS}
+          FROM trash t
+          JOIN documents d ON d.id = t.document_id
+          JOIN users o ON o.id = d.owner_id
+          WHERE d.owner_id = ?
+          ORDER BY t.deleted_at DESC`,
+    args: [user.id],
+  });
+  return res.rows.map((r) => ({
+    id: str(r.id),
+    title: str(r.title),
+    updatedAt: str(r.updated_at),
+    deletedAt: str(r.deleted_at),
+    owner: userFrom(r, "owner"),
+    role: "owner",
+  }));
+}
+
+/** Restores a trashed document owned by the caller back to active documents. */
+export async function restoreFromTrash(user: User, id: string): Promise<DocumentDetail> {
+  const loaded = await load(user, id, true);
+  if (!loaded || !canManage(loaded.role)) throw new NotFoundError();
+  if (loaded.trashedAt != null) {
+    const db = await getDb();
+    await db.execute({ sql: "DELETE FROM trash WHERE document_id = ?", args: [id] });
+  }
+  const restored = await getDocument(user, id);
+  if (!restored) throw new NotFoundError();
+  return restored;
 }
 
 // ---------- sharing ----------

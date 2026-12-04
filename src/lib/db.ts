@@ -117,6 +117,11 @@ const SCHEMA = [
      last_seen TEXT NOT NULL,
      PRIMARY KEY (document_id, user_id)
    )`,
+  `CREATE TABLE IF NOT EXISTS trash (
+     document_id TEXT PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,
+     deleted_at TEXT NOT NULL,
+     deleted_by TEXT NOT NULL REFERENCES users(id)
+   )`,
 ];
 
 const norm = (s: DbStatement | string): DbStatement =>
