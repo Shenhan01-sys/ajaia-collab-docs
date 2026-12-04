@@ -16,6 +16,7 @@ export interface EditorMenusProps {
   onNewDocument: () => void;
   onMakeCopy: () => void;
   onDownloadMarkdown: () => void;
+  onDownloadWord: () => void;
   onRename: () => void;
   onHistory: () => void;
   onDelete: () => void;
@@ -96,6 +97,7 @@ export function EditorMenus(props: EditorMenusProps) {
         { label: "Make a copy", onSelect: props.onMakeCopy },
         "separator",
         { label: "Download as Markdown (.md)", onSelect: props.onDownloadMarkdown },
+        { label: "Download as Word (.docx)", onSelect: props.onDownloadWord },
         { label: "Download as PDF (print)", shortcut: "Ctrl/⌘ P", onSelect: () => window.print() },
         "separator",
         edit("Rename", props.onRename),

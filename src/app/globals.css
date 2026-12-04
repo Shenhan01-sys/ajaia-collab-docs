@@ -253,6 +253,29 @@ body {
   color: var(--color-zinc-500);
 }
 
+/* Other people's cursors while co-editing; their colour is set inline. */
+.collaboration-carets__caret {
+  position: relative;
+  margin-inline: -1px;
+  border-inline: 1px solid;
+  word-break: normal;
+  pointer-events: none;
+}
+
+.collaboration-carets__label {
+  position: absolute;
+  top: -1.4em;
+  left: -1px;
+  border-radius: 3px 3px 3px 0;
+  padding: 0.1rem 0.3rem;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: normal;
+  white-space: nowrap;
+  user-select: none;
+}
+
 /*
  * Zoomed pages keep their paper width and scale as a whole; phones stay fluid
  * so only the text size changes.
@@ -273,6 +296,10 @@ body {
   .doc-zoom[data-zoomed] {
     zoom: 1;
     width: auto;
+  }
+
+  .collaboration-carets__caret {
+    display: none;
   }
 
   .ProseMirror div[data-page-break] {

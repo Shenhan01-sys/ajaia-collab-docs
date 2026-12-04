@@ -12,6 +12,8 @@ import {
 } from "@/lib/types";
 import { ApiRequestError, api, errorMessage } from "./api";
 import { createSaver, registerSaver, type SaveState } from "./autosave";
+import { isRealtimeEnabled } from "@/lib/collab/flag";
+import { useCollab, type CollabHandle } from "@/lib/collab/useCollab";
 import { COMMENT_ANCHOR_EVENT, CommentAnchors } from "./comments/CommentAnchors";
 import CommentsPanel from "./comments/CommentsPanel";
 import { FindReplace, FindReplaceBar } from "./editor-addons/find-replace";
@@ -70,13 +72,29 @@ export function DocumentEditor({ id, currentUser }: { id: string; currentUser: U
     );
   }
   return (
-    <Workspace
+    <CollabWorkspace
       key={load.doc.id}
       doc={load.doc}
       currentUser={currentUser}
       onReload={reload}
     />
   );
+}
+
+/**
+ * Waits for the shared document before the editor is built. The workspace is
+ * rebuilt when co-editing restarts (for example after a version restore).
+ */
+function CollabWorkspace(props: { doc: DocumentDetail; currentUser: User; onReload: () => void }) {
+  const { doc, currentUser } = props;
+  const collab = useCollab({
+    documentId: doc.id,
+    canEdit: doc.role !== "viewer",
+    user: currentUser,
+    enabled: isRealtimeEnabled(),
+  });
+  if (!collab.ready) return <DocumentSkeleton />;
+  return <Workspace {...props} collab={collab} />;
 }
 
 /** Grey placeholder shaped like the editor, shown while the document loads. */
@@ -124,14 +142,16 @@ function Workspace({
   doc,
   currentUser,
   onReload,
+  collab,
 }: {
   doc: DocumentDetail;
   currentUser: User;
   onReload: () => void;
+  collab: CollabHandle;
 }) {
   const canEdit = doc.role !== "viewer";
   const [saveState, setSaveState] = useState<SaveState>({ kind: "idle" });
-  const [saver] = useState(() => createSaver(doc, setSaveState));
+  const [saver] = useState(() => createSaver(doc, setSaveState, { snapshot: collab.active }));
   const [title, setTitle] = useState(doc.title); // what the input shows
   const [committedTitle, setCommittedTitle] = useState(doc.title);
   const [shares, setShares] = useState(doc.shares);
@@ -157,15 +177,23 @@ function Workspace({
 
   const editor = useEditor({
     // Search and comment highlights are decorations; the saved HTML is unaffected.
-    extensions: [...editorExtensions({ canEdit }), FindReplace, CommentAnchors],
-    content: doc.content,
+    extensions: [
+      ...editorExtensions({ canEdit, collab: collab.active }),
+      FindReplace,
+      CommentAnchors,
+      ...collab.extensions,
+    ],
+    // When co-editing, the text comes from the shared document.
+    content: collab.active ? undefined : doc.content,
     editable: canEdit,
     immediatelyRender: false,
     editorProps: {
       attributes: { "aria-label": "Document content", role: "textbox", spellcheck: "true" },
     },
-    onUpdate: ({ editor: e }) => {
-      if (canEdit) saver.queue({ content: e.getHTML() });
+    onUpdate: ({ editor: e, transaction }) => {
+      // Other people's changes are stored by their own browsers.
+      if (!canEdit || (collab.active && collab.isRemote(transaction))) return;
+      saver.queue({ content: e.getHTML() });
     },
   });
 
@@ -176,7 +204,8 @@ function Workspace({
       saver.adopt(next);
       setTitle(next.title);
       setCommittedTitle(next.title);
-      if (next.content !== editor.getHTML()) {
+      // A shared document must never be overwritten from the stored copy.
+      if (!collab.active && next.content !== editor.getHTML()) {
         const { from, to } = editor.state.selection;
         editor
           .chain()
@@ -188,7 +217,7 @@ function Workspace({
       }
       setSaveState({ kind: "idle" });
     },
-    [editor, saver],
+    [editor, saver, collab.active],
   );
 
   // Live update: the presence heartbeat reports a newer version of the document.
@@ -331,11 +360,11 @@ function Workspace({
   /** For actions that navigate without a link, such as File > New document. */
   const mayLeave = () => !saver.atRisk() || window.confirm(LEAVE_QUESTION);
 
-  function downloadMarkdown() {
+  function download(url: string) {
     // Save pending text first so the file matches what is on screen.
-    // eslint-disable-next-line @next/next/no-location-assign-relative-destination
-    void saver.flush().then(() => window.location.assign(exportUrl));
+    void saver.flush().then(() => window.location.assign(url));
   }
+  const downloadMarkdown = () => download(exportUrl);
 
   async function createAndOpen(body: { title?: string; content?: string }) {
     setActionError(null);
@@ -436,6 +465,7 @@ function Workspace({
               })
             }
             onDownloadMarkdown={downloadMarkdown}
+            onDownloadWord={() => download(`${exportUrl}?format=docx`)}
             onRename={() =>
               setTimeout(() => {
                 const input = document.getElementById("document-title") as HTMLInputElement | null;

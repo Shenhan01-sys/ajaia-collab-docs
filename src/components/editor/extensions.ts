@@ -13,10 +13,19 @@ import StarterKit from "@tiptap/starter-kit";
 import { LineHeight } from "../editor-addons/line-height";
 import { HeadingAnchor, PageBreak, TableOfContents } from "./blocks";
 
-export function editorExtensions({ canEdit }: { canEdit: boolean }) {
+export function editorExtensions({
+  canEdit,
+  collab = false,
+}: {
+  canEdit: boolean;
+  /** Co-editing brings its own undo/redo, so the local history is left out. */
+  collab?: boolean;
+}) {
   return [
     // All StarterKit nodes stay enabled so imported quotes, code and links survive.
     StarterKit.configure({
+      // Each client would add its own empty last paragraph to the shared document, so it stacks up.
+      ...(collab && { undoRedo: false as const, trailingNode: false as const }),
       heading: { levels: [1, 2, 3] },
       link: { openOnClick: !canEdit, defaultProtocol: "https" },
     }),

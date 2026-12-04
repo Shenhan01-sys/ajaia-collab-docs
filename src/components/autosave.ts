@@ -17,6 +17,8 @@ export type SaveState =
 export type Patch = { title?: string; content?: string };
 
 const DEBOUNCE_MS = 800;
+// With real-time co-editing the text is already shared; this only stores a copy.
+const SNAPSHOT_DEBOUNCE_MS = 3000;
 const MAX_RETRY_MS = 15_000;
 // Browsers reject keepalive request bodies above 64 KB.
 const KEEPALIVE_LIMIT = 60_000;
@@ -46,6 +48,8 @@ export interface Saver {
 export function createSaver(
   doc: Pick<DocumentDetail, "id" | "title" | "content" | "updatedAt">,
   onState: (state: SaveState) => void,
+  /** Co-editing: store snapshots without naming a base version, so no conflicts. */
+  { snapshot = false }: { snapshot?: boolean } = {},
 ): Saver {
   let pending: Patch | null = null;
   let sending: Patch | null = null;
@@ -54,7 +58,7 @@ export function createSaver(
   let failures = 0;
   let conflicted = false;
   // The last server version we know about. A null base means "overwrite".
-  let base: string | null = doc.updatedAt;
+  let base: string | null = snapshot ? null : doc.updatedAt;
   let known = { title: doc.title, content: doc.content };
   let seenAt = doc.updatedAt;
 
@@ -69,7 +73,7 @@ export function createSaver(
   }
 
   function accept(saved: DocumentDetail) {
-    base = saved.updatedAt;
+    base = snapshot ? null : saved.updatedAt;
     seenAt = saved.updatedAt;
     known = { title: saved.title, content: saved.content };
   }
@@ -140,7 +144,7 @@ export function createSaver(
       pending = { ...pending, ...patch };
       if (conflicted) return; // autosave is paused until the user chooses
       onState({ kind: "saving" });
-      schedule(DEBOUNCE_MS);
+      schedule(snapshot ? SNAPSHOT_DEBOUNCE_MS : DEBOUNCE_MS);
     },
     flush,
     overwrite(mine) {
