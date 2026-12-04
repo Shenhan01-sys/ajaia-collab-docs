@@ -143,7 +143,7 @@ export function FindReplaceBar({ editor, canEdit }: { editor: Editor; canEdit: b
     <div
       role="search"
       aria-label="Find and replace"
-      className="fixed right-6 top-32 z-40 w-[22rem] max-w-[calc(100vw-2rem)] rounded-lg border border-zinc-300 bg-white p-2 text-sm shadow-lg"
+      className="fixed right-6 top-44 z-40 w-[22rem] max-w-[calc(100vw-2rem)] rounded-lg border border-zinc-300 bg-white p-2 text-sm shadow-lg"
     >
       <div className="flex items-center gap-1">
         {canEdit && (
