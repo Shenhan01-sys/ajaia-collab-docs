@@ -1,7 +1,9 @@
-// Debounced autosave for document content. Framework-free on purpose:
-// one request at a time (an older save can never overwrite a newer one),
-// retry with backoff on network/server errors, and a last-chance flush
-// when the page is closed.
+// Debounced autosave for a document. Framework-free on purpose:
+// one request at a time (our own saves can never overtake each other), each
+// save names the version it was based on so someone else's edit is never
+// silently overwritten, retry with backoff on network/server errors, and a
+// last-chance flush when the page is closed.
+import type { DocumentDetail } from "@/lib/types";
 import { ApiRequestError, api, errorMessage } from "./api";
 
 export type SaveState =
@@ -9,7 +11,10 @@ export type SaveState =
   | { kind: "saving" }
   | { kind: "saved" }
   | { kind: "retrying"; message: string }
+  | { kind: "conflict" } // someone else saved first; the user has to choose
   | { kind: "failed"; message: string }; // retrying would not help
+
+export type Patch = { title?: string; content?: string };
 
 const DEBOUNCE_MS = 800;
 const MAX_RETRY_MS = 15_000;
@@ -17,52 +22,93 @@ const MAX_RETRY_MS = 15_000;
 const KEEPALIVE_LIMIT = 60_000;
 
 export interface Saver {
-  queue(content: string): void;
-  /** Save now. Resolves once nothing is left to send, or a save fails. */
+  queue(patch: Patch): void;
+  /** Save now. Resolves once nothing is left to send, or a save stops. */
   flush(): Promise<void>;
+  /**
+   * After a conflict: replace the server text with ours. The title is only
+   * overwritten if this user has an unsaved rename.
+   */
+  overwrite(content: string): Promise<void>;
+  /** Title of the last server version we saw. */
+  serverTitle(): string;
   /** For `pagehide`: fire a request that outlives the page. */
   flushOnExit(): void;
   /** True when leaving now could lose work. */
   atRisk(): boolean;
-  /** Give up on unsaved text, after the user chose to leave anyway. */
+  /** Give up on unsaved changes, after the user chose to drop them. */
   discard(): void;
 }
 
 export function createSaver(
-  documentId: string,
+  doc: Pick<DocumentDetail, "id" | "title" | "content" | "updatedAt">,
   onState: (state: SaveState) => void,
 ): Saver {
-  let pending: string | null = null;
-  let sending: string | null = null;
+  let pending: Patch | null = null;
+  let sending: Patch | null = null;
   let inFlight: Promise<void> | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let failures = 0;
+  let conflicted = false;
+  // The last server version we know about. A null base means "overwrite".
+  let base: string | null = doc.updatedAt;
+  let known = { title: doc.title, content: doc.content };
 
-  const url = `/api/documents/${encodeURIComponent(documentId)}`;
-  const tooBigForExit = (content: string) =>
-    new Blob([JSON.stringify({ content })]).size > KEEPALIVE_LIMIT;
+  const url = `/api/documents/${encodeURIComponent(doc.id)}`;
+  const body = (patch: Patch) => (base ? { ...patch, baseUpdatedAt: base } : patch);
+  const fitsKeepalive = (patch: Patch) =>
+    new Blob([JSON.stringify(body(patch))]).size <= KEEPALIVE_LIMIT;
 
   function schedule(ms: number) {
     clearTimeout(timer);
     timer = setTimeout(() => void flush(), ms);
   }
 
+  function accept(saved: DocumentDetail) {
+    base = saved.updatedAt;
+    known = { title: saved.title, content: saved.content };
+  }
+
+  async function patchServer(patch: Patch): Promise<void> {
+    try {
+      accept(
+        await api<DocumentDetail>(url, {
+          method: "PATCH",
+          json: body(patch),
+          keepalive: fitsKeepalive(patch),
+        }),
+      );
+    } catch (e) {
+      if (!(e instanceof ApiRequestError) || e.status !== 409) throw e;
+      // A 409 is harmless when the server already holds exactly what we meant
+      // to write, e.g. an earlier attempt succeeded but its reply was lost.
+      const current = await api<DocumentDetail>(url);
+      const wanted = { ...known, ...patch };
+      if (current.title !== wanted.title || current.content !== wanted.content) throw e;
+      accept(current);
+    }
+  }
+
   async function send(): Promise<void> {
-    while (pending !== null) {
+    while (pending !== null && !conflicted) {
       clearTimeout(timer);
       sending = pending;
       pending = null;
       onState({ kind: "saving" });
       try {
-        await api(url, { method: "PATCH", json: { content: sending } });
+        await patchServer(sending);
         failures = 0;
         sending = null;
       } catch (e) {
-        pending ??= sending; // keep the unsaved text; newer text wins
+        pending = { ...sending, ...(pending as Patch | null) }; // newer changes win
         sending = null;
         failures += 1;
         const status = e instanceof ApiRequestError ? e.status : 0;
-        if (status >= 400 && status < 500 && status !== 408 && status !== 429) {
+        if (status === 409) {
+          conflicted = true;
+          clearTimeout(timer);
+          onState({ kind: "conflict" });
+        } else if (status >= 400 && status < 500 && status !== 408 && status !== 429) {
           onState({ kind: "failed", message: errorMessage(e) });
         } else {
           onState({ kind: "retrying", message: errorMessage(e) });
@@ -71,10 +117,13 @@ export function createSaver(
         return;
       }
     }
-    onState({ kind: "saved" });
+    if (!conflicted) onState({ kind: "saved" });
   }
 
   function flush(): Promise<void> {
+    if (conflicted || (pending === null && !inFlight)) {
+      return inFlight ?? Promise.resolve();
+    }
     inFlight ??= send().finally(() => {
       inFlight = null;
     });
@@ -82,27 +131,38 @@ export function createSaver(
   }
 
   return {
-    queue(content) {
-      pending = content;
+    queue(patch) {
+      pending = { ...pending, ...patch };
+      if (conflicted) return; // autosave is paused until the user chooses
       onState({ kind: "saving" });
       schedule(DEBOUNCE_MS);
     },
-    flush: () => (pending === null && !inFlight ? Promise.resolve() : flush()),
+    flush,
+    overwrite(content) {
+      conflicted = false;
+      failures = 0;
+      base = null;
+      pending = { ...pending, content };
+      return flush();
+    },
+    serverTitle: () => known.title,
     flushOnExit() {
-      const content = pending ?? sending;
-      if (content === null || tooBigForExit(content)) return;
-      void api(url, { method: "PATCH", json: { content }, keepalive: true }).catch(
+      // A request already on its way uses keepalive and finishes by itself.
+      if (conflicted || sending || !pending || !fitsKeepalive(pending)) return;
+      void api(url, { method: "PATCH", json: body(pending), keepalive: true }).catch(
         () => {},
       );
     },
     atRisk() {
-      const content = pending ?? sending;
-      return content !== null && (failures > 0 || tooBigForExit(content));
+      if (sending && pending) return true;
+      if (sending) return !fitsKeepalive(sending);
+      return pending !== null && (conflicted || failures > 0 || !fitsKeepalive(pending));
     },
     discard() {
       clearTimeout(timer);
       pending = null;
       failures = 0;
+      conflicted = false;
     },
   };
 }

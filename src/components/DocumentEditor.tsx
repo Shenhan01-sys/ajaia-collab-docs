@@ -20,6 +20,7 @@ type LoadState =
 export function DocumentEditor({ id }: { id: string }) {
   const router = useRouter();
   const [load, setLoad] = useState<LoadState>({ kind: "loading" });
+  const [version, setVersion] = useState(0); // bumped to load the latest copy
 
   useEffect(() => {
     let cancelled = false;
@@ -34,7 +35,12 @@ export function DocumentEditor({ id }: { id: string }) {
     return () => {
       cancelled = true;
     };
-  }, [id, router]);
+  }, [id, router, version]);
+
+  const reload = () => {
+    setLoad({ kind: "loading" });
+    setVersion((v) => v + 1);
+  };
 
   if (load.kind === "loading") {
     return <p className="p-8 text-center text-sm text-zinc-500">Loading document…</p>;
@@ -58,13 +64,15 @@ export function DocumentEditor({ id }: { id: string }) {
       </div>
     );
   }
-  return <Workspace key={load.doc.id} doc={load.doc} />;
+  return <Workspace key={load.doc.id} doc={load.doc} onReload={reload} />;
 }
 
-function Workspace({ doc }: { doc: DocumentDetail }) {
+function Workspace({ doc, onReload }: { doc: DocumentDetail; onReload: () => void }) {
   const canEdit = doc.role !== "viewer";
   const [saveState, setSaveState] = useState<SaveState>({ kind: "idle" });
-  const [saver] = useState(() => createSaver(doc.id, setSaveState));
+  const [saver] = useState(() => createSaver(doc, setSaveState));
+  const [title, setTitle] = useState(doc.title); // what the input shows
+  const [committedTitle, setCommittedTitle] = useState(doc.title);
   const [shares, setShares] = useState(doc.shares);
   const [sharing, setSharing] = useState(false);
   const exportUrl = `/api/documents/${doc.id}/export`;
@@ -84,7 +92,7 @@ function Workspace({ doc }: { doc: DocumentDetail }) {
       attributes: { "aria-label": "Document content", role: "textbox" },
     },
     onUpdate: ({ editor: e }) => {
-      if (canEdit) saver.queue(e.getHTML());
+      if (canEdit) saver.queue({ content: e.getHTML() });
     },
   });
 
@@ -104,10 +112,45 @@ function Workspace({ doc }: { doc: DocumentDetail }) {
     };
   }, [saver]);
 
+  /** Inline rename, saved on blur or Enter through the same queue as the text. */
+  function commitTitle(raw: string) {
+    const next = raw.trim();
+    setTitle(next || committedTitle);
+    if (!next || next === committedTitle) return;
+    setCommittedTitle(next);
+    saver.queue({ title: next });
+    void saver.flush();
+  }
+
+  function reloadLatest() {
+    saver.discard();
+    onReload();
+  }
+
+  async function keepMine() {
+    if (!editor) return;
+    await saver.overwrite(editor.getHTML());
+    if (saver.atRisk()) return; // not saved yet; the indicator says why
+    // Show a rename the other person made in the meantime.
+    setTitle(saver.serverTitle());
+    setCommittedTitle(saver.serverTitle());
+  }
+
   return (
     <div className="mx-auto w-full max-w-[800px] px-4 py-6">
       <div className="flex items-center justify-between gap-3 text-sm">
-        <Link href="/documents" className="text-blue-700 hover:underline">
+        <Link
+          href="/documents"
+          className="text-blue-700 hover:underline"
+          onClick={(e) => {
+            if (
+              saveState.kind === "conflict" &&
+              !window.confirm("Your changes are not saved. Leave and discard them?")
+            ) {
+              e.preventDefault();
+            }
+          }}
+        >
           ← All documents
         </Link>
         <div className="flex items-center gap-3">
@@ -129,7 +172,13 @@ function Workspace({ doc }: { doc: DocumentDetail }) {
       </div>
 
       <div className="mt-3 flex items-start gap-3">
-        <Title doc={doc} readOnly={!canEdit} />
+        <Title
+          value={title}
+          saved={committedTitle}
+          readOnly={!canEdit}
+          onChange={setTitle}
+          onCommit={commitTitle}
+        />
         <span className="mt-2">
           <RoleBadge role={doc.role} />
         </span>
@@ -163,7 +212,29 @@ function Workspace({ doc }: { doc: DocumentDetail }) {
       )}
 
       {editor && canEdit && (
-        <div className="sticky top-0 z-10 mt-3 bg-zinc-100 py-1">
+        <div className="sticky top-0 z-10 mt-3 space-y-2 bg-zinc-100 py-1">
+          {saveState.kind === "conflict" && (
+            <div
+              role="alert"
+              className="rounded-md border border-amber-400 bg-amber-50 px-3 py-2 text-sm text-amber-950"
+            >
+              <p className="font-semibold">
+                Someone else edited this document while you were typing.
+              </p>
+              <p>
+                Autosave is paused. Reload latest drops your unsaved changes. Keep my
+                version replaces their text with the text you see here.
+              </p>
+              <div className="mt-2 flex gap-2">
+                <button type="button" className={button.primary} onClick={reloadLatest}>
+                  Reload latest
+                </button>
+                <button type="button" className={button.secondary} onClick={keepMine}>
+                  Keep my version
+                </button>
+              </div>
+            </div>
+          )}
           <Toolbar editor={editor} />
         </div>
       )}
@@ -179,7 +250,7 @@ function Workspace({ doc }: { doc: DocumentDetail }) {
       {sharing && (
         <ShareDialog
           documentId={doc.id}
-          title={doc.title}
+          title={committedTitle}
           owner={doc.owner}
           shares={shares}
           onChange={setShares}
@@ -190,36 +261,19 @@ function Workspace({ doc }: { doc: DocumentDetail }) {
   );
 }
 
-/** Inline rename: saved on blur or Enter, Escape restores the previous title. */
-function Title({ doc, readOnly }: { doc: DocumentDetail; readOnly: boolean }) {
-  const [saved, setSaved] = useState(doc.title);
-  const [value, setValue] = useState(doc.title);
-  const [status, setStatus] = useState<"idle" | "saving">("idle");
-  const [error, setError] = useState<string | null>(null);
-
-  async function commit(raw: string) {
-    const next = raw.trim();
-    if (!next || next === saved) {
-      setValue(saved);
-      setError(null);
-      return;
-    }
-    setStatus("saving");
-    setError(null);
-    try {
-      const updated = await api<DocumentDetail>(`/api/documents/${doc.id}`, {
-        method: "PATCH",
-        json: { title: next },
-        keepalive: true,
-      });
-      setSaved(updated.title);
-      setValue(updated.title);
-    } catch (e) {
-      setError(`Couldn't rename: ${errorMessage(e)}`);
-    }
-    setStatus("idle");
-  }
-
+function Title({
+  value,
+  saved,
+  readOnly,
+  onChange,
+  onCommit,
+}: {
+  value: string;
+  saved: string;
+  readOnly: boolean;
+  onChange: (value: string) => void;
+  onCommit: (value: string) => void;
+}) {
   return (
     <div className="min-w-0 flex-1">
       <input
@@ -227,15 +281,15 @@ function Title({ doc, readOnly }: { doc: DocumentDetail; readOnly: boolean }) {
         value={value}
         readOnly={readOnly}
         maxLength={MAX_TITLE_LENGTH}
-        onChange={(e) => setValue(e.target.value)}
+        onChange={(e) => onChange(e.target.value)}
         onBlur={(e) => {
-          if (!readOnly) void commit(e.target.value);
+          if (!readOnly) onCommit(e.target.value);
         }}
         onKeyDown={(e) => {
           if (e.key === "Enter") e.currentTarget.blur();
           if (e.key === "Escape") {
             e.currentTarget.value = saved; // blur reads the DOM value
-            setValue(saved);
+            onChange(saved);
             e.currentTarget.blur();
           }
         }}
@@ -243,8 +297,6 @@ function Title({ doc, readOnly }: { doc: DocumentDetail; readOnly: boolean }) {
           readOnly ? "" : "hover:border-zinc-300 focus:border-blue-500 focus:bg-white"
         }`}
       />
-      {status === "saving" && <p className="px-2 text-xs text-zinc-500">Renaming…</p>}
-      <ErrorAlert message={error} />
     </div>
   );
 }
@@ -255,9 +307,10 @@ function SaveIndicator({ state }: { state: SaveState }) {
     saving: "Saving…",
     saved: "Saved",
     retrying: "Couldn't save — retrying",
+    conflict: "Not saved — edit conflict",
     failed: "Couldn't save",
   }[state.kind];
-  const bad = state.kind === "retrying" || state.kind === "failed";
+  const bad = ["retrying", "conflict", "failed"].includes(state.kind);
   return (
     <span
       role="status"
