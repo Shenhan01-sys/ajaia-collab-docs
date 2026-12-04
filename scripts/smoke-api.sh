@@ -76,6 +76,9 @@ check "bob list has it under shared" 200 bob GET /api/documents
 [ "$(json "[x['id'] for x in d['owned']].count('$ID')")" = "0" ] && echo "ok   not listed as owned" || { FAIL=$((FAIL+1)); echo "FAIL not listed as owned"; }
 check "export as owner" 200 alice GET "/api/documents/$ID/export"
 [ "$(cat "$TMP/body")" = "$(printf '# Hi\n\n**bold**')" ] && echo "ok   export body is markdown" || { FAIL=$((FAIL+1)); echo "FAIL export body: $(head -c 120 "$TMP/body")"; }
+check "export docx as owner" 200 alice GET "/api/documents/$ID/export?format=docx"
+python3 -c "b=open('$TMP/body','rb').read(); assert b[:2]==b'PK' and len(b)>1000" && echo "ok   export docx has PK header" || { FAIL=$((FAIL+1)); echo "FAIL export docx"; }
+check "export invalid format rejected" 400 alice GET "/api/documents/$ID/export?format=rtf"
 check "export as viewer" 200 bob GET "/api/documents/$ID/export"
 check "export without login" 401 - GET "/api/documents/$ID/export"
 check "export without access" 404 carol GET "/api/documents/$ID/export"
@@ -111,9 +114,22 @@ check "carol list after restrict" 200 carol GET /api/documents
 check "carol locked out again (404)" 404 carol GET "/api/documents/$ID"
 check "carol cannot write after restrict (404)" 404 carol PATCH "/api/documents/$ID" '{"content":"<p>x</p>"}'
 
-echo "== delete =="
-check "owner deletes" 204 alice DELETE "/api/documents/$ID"
-check "gone after delete" 404 alice GET "/api/documents/$ID"
+echo "== stars & trash =="
+check "star document" 200 alice PUT "/api/documents/$ID/star" '{"starred":true}'
+check "list stars" 200 alice GET /api/stars
+[ "$(json "'$ID' in d['documentIds']")" = "True" ] && echo "ok   starred document listed" || { FAIL=$((FAIL+1)); echo "FAIL starred listed"; }
+check "unstar document" 200 alice DELETE "/api/documents/$ID/star"
+
+echo "== delete & trash =="
+check "owner soft deletes" 204 alice DELETE "/api/documents/$ID"
+check "gone after soft delete" 404 alice GET "/api/documents/$ID"
+check "listed in trash" 200 alice GET /api/trash
+[ "$(json "[x['id'] for x in d['documents']].count('$ID')")" = "1" ] && echo "ok   present in trash" || { FAIL=$((FAIL+1)); echo "FAIL in trash"; }
+check "restore from trash" 200 alice POST "/api/documents/$ID/restore-from-trash"
+check "accessible after restore" 200 alice GET "/api/documents/$ID"
+check "owner permanent delete" 204 alice DELETE "/api/documents/$ID?permanent=1"
+check "gone permanently" 404 alice GET "/api/documents/$ID"
+check "nonexistent permanent delete clean" 404 alice POST "/api/documents/$ID/restore-from-trash"
 
 echo "== logout =="
 check "logout" 204 alice DELETE /api/session

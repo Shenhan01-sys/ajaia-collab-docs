@@ -350,6 +350,7 @@ export async function deleteDocument(
   await db.batch(
     [
       { sql: "DELETE FROM trash WHERE document_id = ?", args: [id] },
+      { sql: "DELETE FROM stars WHERE document_id = ?", args: [id] },
       { sql: "DELETE FROM shares WHERE document_id = ?", args: [id] },
       { sql: "DELETE FROM link_access WHERE document_id = ?", args: [id] },
       { sql: "DELETE FROM link_visits WHERE document_id = ?", args: [id] },
@@ -398,6 +399,80 @@ export async function restoreFromTrash(user: User, id: string): Promise<Document
   const restored = await getDocument(user, id);
   if (!restored) throw new NotFoundError();
   return restored;
+}
+
+// ---------- stars ----------
+
+/** Lists active documents starred by the caller that the caller can still read. */
+export async function listStarredDocuments(user: User): Promise<DocumentSummary[]> {
+  const db = await getDb();
+  const res = await db.execute({
+    sql: `SELECT d.id, d.title, d.updated_at, ${OWNER_COLS},
+                 CASE
+                   WHEN d.owner_id = ? THEN 'owner'
+                   WHEN s.role = 'editor' OR l.role = 'editor' THEN 'editor'
+                   WHEN s.role = 'viewer' OR l.role = 'viewer' THEN 'viewer'
+                   ELSE NULL
+                 END AS eff_role,
+                 CASE
+                   WHEN d.owner_id <> ? AND (s.role IS NULL OR (l.role = 'editor' AND s.role <> 'editor'))
+                        AND l.role IS NOT NULL THEN 1
+                   ELSE 0
+                 END AS is_via_link
+          FROM stars st
+          JOIN documents d ON d.id = st.document_id
+          JOIN users o ON o.id = d.owner_id
+          LEFT JOIN shares s ON s.document_id = d.id AND s.user_id = ?
+          LEFT JOIN link_access l ON l.document_id = d.id
+          WHERE st.user_id = ?
+            AND NOT EXISTS (SELECT 1 FROM trash t WHERE t.document_id = d.id)
+            AND (d.owner_id = ? OR s.role IS NOT NULL OR l.role IS NOT NULL)
+          ORDER BY st.starred_at DESC`,
+    args: [user.id, user.id, user.id, user.id, user.id],
+  });
+  return res.rows.map((r) =>
+    summaryFrom(
+      r,
+      str(r.eff_role) as Role,
+      Number(r.is_via_link) === 1 ? "link" : undefined,
+    ),
+  );
+}
+
+/** Checks whether the caller has starred a readable active document (404 if unreadable/trashed). */
+export async function isDocumentStarred(user: User, id: string): Promise<boolean> {
+  const doc = await getDocument(user, id);
+  if (!doc) throw new NotFoundError();
+  const db = await getDb();
+  const res = await db.execute({
+    sql: "SELECT 1 AS hit FROM stars WHERE user_id = ? AND document_id = ?",
+    args: [user.id, id],
+  });
+  return res.rows.length > 0;
+}
+
+/** Stars or unstars a readable active document for the caller. */
+export async function setDocumentStarred(
+  user: User,
+  id: string,
+  starred: boolean,
+): Promise<{ starred: boolean }> {
+  const doc = await getDocument(user, id);
+  if (!doc) throw new NotFoundError();
+  const db = await getDb();
+  if (starred) {
+    await db.execute({
+      sql: `INSERT INTO stars (user_id, document_id, starred_at) VALUES (?, ?, ?)
+            ON CONFLICT(user_id, document_id) DO NOTHING`,
+      args: [user.id, id, nowIso()],
+    });
+  } else {
+    await db.execute({
+      sql: "DELETE FROM stars WHERE user_id = ? AND document_id = ?",
+      args: [user.id, id],
+    });
+  }
+  return { starred };
 }
 
 // ---------- sharing ----------

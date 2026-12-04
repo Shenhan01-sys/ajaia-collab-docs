@@ -122,6 +122,12 @@ const SCHEMA = [
      deleted_at TEXT NOT NULL,
      deleted_by TEXT NOT NULL REFERENCES users(id)
    )`,
+  `CREATE TABLE IF NOT EXISTS stars (
+     user_id TEXT NOT NULL REFERENCES users(id),
+     document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+     starred_at TEXT NOT NULL,
+     PRIMARY KEY (user_id, document_id)
+   )`,
 ];
 
 const norm = (s: DbStatement | string): DbStatement =>
