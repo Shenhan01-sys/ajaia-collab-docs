@@ -1,6 +1,10 @@
-// Database access. libSQL: a local SQLite file in development (zero setup),
-// Turso in production (TURSO_DATABASE_URL + TURSO_AUTH_TOKEN).
-import { createClient, type Client } from "@libsql/client";
+// Database access behind one small interface.
+// - Local development and tests: SQLite file via libSQL (zero setup).
+// - Production: Postgres (Neon free tier on Vercel) when DATABASE_URL or
+//   POSTGRES_URL is set. The app SQL is written to run on both dialects; the
+//   adapter only rewrites "?" placeholders to "$1, $2, ...".
+// - TURSO_DATABASE_URL (+ TURSO_AUTH_TOKEN) is still honoured if set.
+import { createClient, type Client, type InValue } from "@libsql/client";
 import type { User } from "./types";
 
 export const SEED_USERS: User[] = [
@@ -8,6 +12,23 @@ export const SEED_USERS: User[] = [
   { id: "u_bob", email: "bob@ajaia.test", name: "Bob Rivera" },
   { id: "u_carol", email: "carol@ajaia.test", name: "Carol Okafor" },
 ];
+
+export type DbValue = string | number | null;
+export type DbRow = Record<string, unknown>;
+export interface DbStatement {
+  sql: string;
+  args?: DbValue[];
+}
+export interface DbResult {
+  rows: DbRow[];
+  rowsAffected: number;
+}
+export interface Db {
+  readonly dialect: "sqlite" | "postgres";
+  execute(stmt: DbStatement | string): Promise<DbResult>;
+  /** Runs all statements in one transaction. */
+  batch(stmts: (DbStatement | string)[], mode?: "write" | "read"): Promise<DbResult[]>;
+}
 
 const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS users (
@@ -34,42 +55,118 @@ const SCHEMA = [
   `CREATE INDEX IF NOT EXISTS idx_shares_user ON shares(user_id)`,
 ];
 
-let client: Client | null = null;
-let ready: Promise<void> | null = null;
+const norm = (s: DbStatement | string): DbStatement =>
+  typeof s === "string" ? { sql: s, args: [] } : { sql: s.sql, args: s.args ?? [] };
 
-function makeClient(): Client {
-  const url = process.env.TURSO_DATABASE_URL ?? "file:local.db";
-  return createClient({ url, authToken: process.env.TURSO_AUTH_TOKEN });
+// ---------- SQLite / libSQL ----------
+
+function fromLibsql(c: Client): Db {
+  const run = (s: DbStatement) => ({ sql: s.sql, args: (s.args ?? []) as InValue[] });
+  const toResult = (r: { rows: unknown[]; rowsAffected: number }): DbResult => ({
+    rows: r.rows as DbRow[],
+    rowsAffected: r.rowsAffected,
+  });
+  return {
+    dialect: "sqlite",
+    async execute(stmt) {
+      return toResult(await c.execute(run(norm(stmt))));
+    },
+    async batch(stmts, mode = "write") {
+      const res = await c.batch(stmts.map((s) => run(norm(s))), mode);
+      return res.map(toResult);
+    },
+  };
 }
 
-async function init(c: Client): Promise<void> {
-  await c.execute("PRAGMA foreign_keys = ON").catch(() => {});
-  await c.batch(SCHEMA, "write");
-  await c.batch(
-    SEED_USERS.map((u) => ({
-      sql: "INSERT OR IGNORE INTO users (id, email, name) VALUES (?, ?, ?)",
-      args: [u.id, u.email, u.name],
-    })),
-    "write",
+// ---------- Postgres ----------
+
+/** Rewrites "?" placeholders to "$n". The app SQL never uses "?" inside literals. */
+export function toPgPlaceholders(sql: string): string {
+  let n = 0;
+  return sql.replace(/\?/g, () => `$${++n}`);
+}
+
+async function fromPostgres(url: string): Promise<Db> {
+  const { Pool } = await import("pg");
+  const pool = new Pool({ connectionString: url, max: 3 });
+  const toResult = (r: { rows: DbRow[]; rowCount: number | null }): DbResult => ({
+    rows: r.rows,
+    rowsAffected: r.rowCount ?? 0,
+  });
+  return {
+    dialect: "postgres",
+    async execute(stmt) {
+      const s = norm(stmt);
+      return toResult(await pool.query(toPgPlaceholders(s.sql), s.args));
+    },
+    async batch(stmts) {
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        const out: DbResult[] = [];
+        for (const raw of stmts) {
+          const s = norm(raw);
+          out.push(toResult(await client.query(toPgPlaceholders(s.sql), s.args)));
+        }
+        await client.query("COMMIT");
+        return out;
+      } catch (e) {
+        await client.query("ROLLBACK").catch(() => {});
+        throw e;
+      } finally {
+        client.release();
+      }
+    },
+  };
+}
+
+// ---------- lifecycle ----------
+
+let db: Promise<Db> | null = null;
+let ready: Promise<void> | null = null;
+
+function makeDb(): Promise<Db> {
+  const pgUrl = process.env.DATABASE_URL ?? process.env.POSTGRES_URL;
+  if (pgUrl) return fromPostgres(pgUrl);
+  const url = process.env.TURSO_DATABASE_URL ?? "file:local.db";
+  return Promise.resolve(
+    fromLibsql(createClient({ url, authToken: process.env.TURSO_AUTH_TOKEN })),
   );
 }
 
-/** Returns a ready client. Schema and seed users are created on first use. */
-export async function getDb(): Promise<Client> {
-  if (!client) client = makeClient();
+async function init(d: Db): Promise<void> {
+  if (d.dialect === "sqlite") await d.execute("PRAGMA foreign_keys = ON").catch(() => {});
+  for (const s of SCHEMA) await d.execute(s);
+  await d.batch(
+    SEED_USERS.map((u) => ({
+      sql: "INSERT INTO users (id, email, name) VALUES (?, ?, ?) ON CONFLICT (id) DO NOTHING",
+      args: [u.id, u.email, u.name],
+    })),
+  );
+}
+
+/** Returns a ready database. Schema and seed users are created on first use. */
+export async function getDb(): Promise<Db> {
+  if (!db) db = makeDb();
+  const d = await db;
   if (!ready) {
-    ready = init(client).catch((e) => {
-      ready = null;
-      throw e;
+    ready = init(d).catch(async (e) => {
+      // Two cold starts can race on CREATE TABLE in Postgres; retry once.
+      try {
+        await init(d);
+      } catch {
+        ready = null;
+        throw e;
+      }
     });
   }
   await ready;
-  return client;
+  return d;
 }
 
-/** Test helper: use an isolated database (e.g. "file::memory:"). */
+/** Test helper: use an isolated libSQL database (e.g. "file::memory:"). */
 export function __setDbForTests(c: Client): void {
-  client = c;
+  db = Promise.resolve(fromLibsql(c));
   ready = null;
 }
 
