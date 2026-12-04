@@ -1,8 +1,10 @@
 "use client";
 
+import { EditorContent, useEditor } from "@tiptap/react";
 import { useEffect, useState } from "react";
 import type { DocumentDetail, Role, VersionDetail, VersionSummary } from "@/lib/types";
 import { api, errorMessage } from "../api";
+import { editorExtensions } from "../editor/extensions";
 import { ErrorAlert, button } from "../ui";
 
 export interface HistoryPanelProps {
@@ -22,6 +24,30 @@ const timeFmt = new Intl.DateTimeFormat("en-US", {
 function formatTimestamp(iso: string): string {
   const d = new Date(iso);
   return Number.isNaN(d.getTime()) ? iso : timeFmt.format(d);
+}
+
+/**
+ * Read-only preview of a stored version. The HTML is loaded through the same
+ * editor schema as the document itself, so tags and attributes the schema does
+ * not know (scripts, event handlers, javascript: links) are dropped instead of
+ * being injected into the page as raw HTML.
+ */
+function VersionPreview({ content }: { content: string }) {
+  const editor = useEditor({
+    editable: false,
+    immediatelyRender: false,
+    extensions: editorExtensions({ canEdit: false }),
+    content: content || "<p><em>Empty document</em></p>",
+    editorProps: { attributes: { "aria-label": "Version preview" } },
+  });
+  return (
+    <div
+      className="max-h-64 overflow-y-auto rounded border border-zinc-200 bg-white text-sm"
+      style={{ minHeight: "4rem", padding: "0.75rem" }}
+    >
+      <EditorContent editor={editor} />
+    </div>
+  );
 }
 
 export default function HistoryPanel(props: HistoryPanelProps) {
@@ -179,14 +205,7 @@ function HistoryPanelInner({ documentId, role, onRestored }: HistoryPanelProps) 
             </div>
           </div>
 
-          <div
-            aria-label="Version preview"
-            className="ProseMirror max-h-64 overflow-y-auto rounded border border-zinc-200 bg-white text-sm"
-            style={{ minHeight: "4rem", padding: "0.75rem" }}
-            dangerouslySetInnerHTML={{
-              __html: preview.content || "<p><em>Empty document</em></p>",
-            }}
-          />
+          <VersionPreview key={preview.id} content={preview.content} />
 
           {isCurrentSelected ? (
             <p className="text-xs text-zinc-500">This is the current version.</p>

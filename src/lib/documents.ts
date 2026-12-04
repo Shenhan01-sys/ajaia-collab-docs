@@ -10,6 +10,7 @@ import {
   NotFoundError,
 } from "./http";
 import { canEdit, canManage, canRead, resolveRole } from "./permissions";
+import { stripDangerousHtml } from "./sanitize";
 import {
   MAX_CONTENT_BYTES,
   MAX_TITLE_LENGTH,
@@ -32,12 +33,17 @@ export const titleSchema = z
   .min(1, "Title cannot be empty")
   .max(MAX_TITLE_LENGTH, `Title must be at most ${MAX_TITLE_LENGTH} characters`);
 
+export { stripDangerousHtml };
+
+// Every write path (create, update, import, restore) goes through this schema,
+// so stored content and the versions recorded from it are always stripped.
 export const contentSchema = z
   .string()
   .refine(
     (s) => Buffer.byteLength(s, "utf8") <= MAX_CONTENT_BYTES,
     `Content is too large (max ${MAX_CONTENT_BYTES / 1000} KB)`,
-  );
+  )
+  .transform(stripDangerousHtml);
 
 export const shareRoleSchema = z.enum(["editor", "viewer"], {
   error: 'Role must be "editor" or "viewer"',
