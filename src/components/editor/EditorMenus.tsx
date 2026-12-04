@@ -1,0 +1,168 @@
+"use client";
+
+// What each menu contains. Items that change the document are disabled for
+// viewers; downloading, copying and commenting stay available to them.
+import type { Editor } from "@tiptap/react";
+import { useEffect, useState } from "react";
+import type { Role } from "@/lib/types";
+import { Modal } from "../ui";
+import { MenuBar, type Menu, type MenuItem } from "./MenuBar";
+
+export interface EditorMenusProps {
+  editor: Editor;
+  role: Role;
+  onNewDocument: () => void;
+  onMakeCopy: () => void;
+  onDownloadMarkdown: () => void;
+  onRename: () => void;
+  onHistory: () => void;
+  onDelete: () => void;
+  onComment: () => void;
+}
+
+const SHORTCUTS: [string, string][] = [
+  ["Bold", "Ctrl/⌘ + B"],
+  ["Italic", "Ctrl/⌘ + I"],
+  ["Underline", "Ctrl/⌘ + U"],
+  ["Strikethrough", "Ctrl/⌘ + Shift + S"],
+  ["Highlight", "Ctrl/⌘ + Shift + H"],
+  ["Insert or edit link", "Ctrl/⌘ + K"],
+  ["Normal text", "Ctrl/⌘ + Alt + 0"],
+  ["Heading 1, 2, 3", "Ctrl/⌘ + Alt + 1, 2, 3"],
+  ["Numbered list", "Ctrl/⌘ + Shift + 7"],
+  ["Bulleted list", "Ctrl/⌘ + Shift + 8"],
+  ["Checklist", "Ctrl/⌘ + Shift + 9"],
+  ["Quote", "Ctrl/⌘ + Shift + B"],
+  ["Align left, center, right, justify", "Ctrl/⌘ + Shift + L, E, R, J"],
+  ["Indent or outdent a list item", "Tab / Shift + Tab"],
+  ["Undo / Redo", "Ctrl/⌘ + Z / Ctrl/⌘ + Shift + Z"],
+  ["Select all", "Ctrl/⌘ + A"],
+  ["Print or save as PDF", "Ctrl/⌘ + P"],
+  ["Show this list", "Ctrl/⌘ + /"],
+];
+
+export function EditorMenus(props: EditorMenusProps) {
+  const { editor, role } = props;
+  const [helpOpen, setHelpOpen] = useState(false);
+  const readOnly = role === "viewer";
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key === "/") {
+        e.preventDefault();
+        setHelpOpen(true);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  const chain = () => editor.chain().focus();
+  /** An item that edits the document. */
+  const edit = (label: string, run: () => void, shortcut?: string): MenuItem => ({
+    label,
+    shortcut,
+    disabled: readOnly,
+    onSelect: run,
+  });
+
+  const openLink = () =>
+    // The link popover belongs to the toolbar button; open it after the menu closes.
+    setTimeout(() => {
+      document
+        .querySelector<HTMLButtonElement>('[role="toolbar"] button[aria-label="Link"]')
+        ?.click();
+    }, 0);
+
+  const getMenus = (): Menu[] => [
+    {
+      label: "File",
+      items: [
+        { label: "New document", onSelect: props.onNewDocument },
+        { label: "Make a copy", onSelect: props.onMakeCopy },
+        "separator",
+        { label: "Download as Markdown (.md)", onSelect: props.onDownloadMarkdown },
+        { label: "Download as PDF (print)", shortcut: "Ctrl/⌘ P", onSelect: () => window.print() },
+        "separator",
+        edit("Rename", props.onRename),
+        edit("Version history", props.onHistory),
+        "separator",
+        { label: "Delete", disabled: role !== "owner", onSelect: props.onDelete },
+      ],
+    },
+    {
+      label: "Edit",
+      items: [
+        {
+          label: "Undo",
+          shortcut: "Ctrl/⌘ Z",
+          disabled: readOnly || !editor.can().undo(),
+          onSelect: () => chain().undo().run(),
+        },
+        {
+          label: "Redo",
+          shortcut: "Ctrl/⌘ ⇧ Z",
+          disabled: readOnly || !editor.can().redo(),
+          onSelect: () => chain().redo().run(),
+        },
+        "separator",
+        { label: "Select all", shortcut: "Ctrl/⌘ A", onSelect: () => chain().selectAll().run() },
+      ],
+    },
+    {
+      label: "Insert",
+      items: [
+        edit("Link", openLink, "Ctrl/⌘ K"),
+        edit("Checklist", () => chain().toggleTaskList().run()),
+        edit("Horizontal line", () => chain().setHorizontalRule().run()),
+        "separator",
+        { label: "Comment", onSelect: props.onComment },
+      ],
+    },
+    {
+      label: "Format",
+      items: [
+        edit("Normal text", () => chain().setParagraph().run()),
+        edit("Heading 1", () => chain().setHeading({ level: 1 }).run()),
+        edit("Heading 2", () => chain().setHeading({ level: 2 }).run()),
+        edit("Heading 3", () => chain().setHeading({ level: 3 }).run()),
+        "separator",
+        edit("Bold", () => chain().toggleBold().run(), "Ctrl/⌘ B"),
+        edit("Italic", () => chain().toggleItalic().run(), "Ctrl/⌘ I"),
+        edit("Underline", () => chain().toggleUnderline().run(), "Ctrl/⌘ U"),
+        edit("Strikethrough", () => chain().toggleStrike().run()),
+        "separator",
+        edit("Align left", () => chain().setTextAlign("left").run()),
+        edit("Align center", () => chain().setTextAlign("center").run()),
+        edit("Align right", () => chain().setTextAlign("right").run()),
+        edit("Justify", () => chain().setTextAlign("justify").run()),
+        "separator",
+        edit("Clear formatting", () => chain().unsetAllMarks().clearNodes().unsetTextAlign().run()),
+      ],
+    },
+    {
+      label: "Help",
+      items: [
+        { label: "Keyboard shortcuts", shortcut: "Ctrl/⌘ /", onSelect: () => setHelpOpen(true) },
+      ],
+    },
+  ];
+
+  return (
+    <>
+      <MenuBar getMenus={getMenus} />
+      {helpOpen && (
+        <Modal title="Keyboard shortcuts" onClose={() => setHelpOpen(false)}>
+          <dl className="max-h-[60vh] divide-y divide-zinc-100 overflow-auto text-sm">
+            {SHORTCUTS.map(([action, keys]) => (
+              <div key={action} className="flex justify-between gap-4 py-1.5">
+                <dt>{action}</dt>
+                <dd className="text-right text-zinc-500">{keys}</dd>
+              </div>
+            ))}
+          </dl>
+        </Modal>
+      )}
+    </>
+  );
+}

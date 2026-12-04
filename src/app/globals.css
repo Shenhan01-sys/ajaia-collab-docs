@@ -129,3 +129,39 @@ body {
 .selection {
   background: rgb(59 130 246 / 0.25);
 }
+
+/* "Download as PDF": print only the page itself. */
+@media print {
+  @page {
+    size: letter;
+    margin: 1in;
+  }
+
+  body,
+  main,
+  .editor-shell,
+  .editor-body,
+  .editor-canvas {
+    display: block !important;
+    height: auto !important;
+    overflow: visible !important;
+    background: #fff !important;
+    padding: 0 !important;
+  }
+
+  .print-hide {
+    display: none !important;
+  }
+
+  .doc-page {
+    max-width: none;
+    box-shadow: none;
+  }
+
+  .ProseMirror {
+    min-height: 0;
+    padding: 0;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+}

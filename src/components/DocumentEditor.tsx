@@ -8,13 +8,14 @@ import { MAX_TITLE_LENGTH, type DocumentDetail, type User } from "@/lib/types";
 import { ApiRequestError, api, errorMessage } from "./api";
 import { createSaver, registerSaver, type SaveState } from "./autosave";
 import CommentsPanel from "./comments/CommentsPanel";
+import { EditorMenus } from "./editor/EditorMenus";
 import { EditorToolbar } from "./editor/EditorToolbar";
 import { editorExtensions } from "./editor/extensions";
 import HistoryPanel from "./history/HistoryPanel";
 import PresenceAvatars from "./presence/PresenceAvatars";
 import { usePresence } from "./presence/usePresence";
 import { ShareDialog } from "./ShareDialog";
-import { ErrorAlert, RoleBadge, button } from "./ui";
+import { ErrorAlert, Modal, RoleBadge, button } from "./ui";
 
 type LoadState =
   | { kind: "loading" }
@@ -98,6 +99,10 @@ function Workspace({
   const [sharing, setSharing] = useState(false);
   const [panel, setPanel] = useState<Panel>(null);
   const presence = usePresence(doc.id);
+  const router = useRouter();
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const exportUrl = `/api/documents/${doc.id}/export`;
 
   const editor = useEditor({
@@ -211,12 +216,47 @@ function Workspace({
     setCommittedTitle(saver.serverTitle());
   }
 
+  /** Leaving during a conflict drops the local text, so ask first. */
+  const mayLeave = () =>
+    saveState.kind !== "conflict" ||
+    window.confirm("Your changes are not saved. Leave and discard them?");
+
+  function downloadMarkdown() {
+    // Save pending text first so the file matches what is on screen.
+    // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+    void saver.flush().then(() => window.location.assign(exportUrl));
+  }
+
+  async function createAndOpen(body: { title?: string; content?: string }) {
+    setActionError(null);
+    try {
+      const created = await api<DocumentDetail>("/api/documents", { method: "POST", json: body });
+      router.push(`/documents/${created.id}`);
+    } catch (e) {
+      setActionError(errorMessage(e));
+    }
+  }
+
+  async function deleteDocument() {
+    setDeleting(true);
+    setActionError(null);
+    try {
+      await api(`/api/documents/${doc.id}`, { method: "DELETE" });
+      saver.discard(); // nothing left to save to
+      router.push("/documents");
+    } catch (e) {
+      setActionError(errorMessage(e));
+      setConfirmingDelete(false);
+      setDeleting(false);
+    }
+  }
+
   const togglePanel = (next: Exclude<Panel, null>) =>
     setPanel((current) => (current === next ? null : next));
 
   return (
-    <div className="flex h-full flex-col">
-      <div className="border-b border-zinc-200 bg-white px-3 pt-2 pb-1">
+    <div className="editor-shell flex h-full flex-col">
+      <div className="print-hide border-b border-zinc-200 bg-white px-3 pt-2 pb-1">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <Link
             href="/documents"
@@ -224,12 +264,7 @@ function Workspace({
             title="All documents"
             className="rounded-full px-2 py-1 text-lg text-blue-700 hover:bg-zinc-100"
             onClick={(e) => {
-              if (
-                saveState.kind === "conflict" &&
-                !window.confirm("Your changes are not saved. Leave and discard them?")
-              ) {
-                e.preventDefault();
-              }
+              if (!mayLeave()) e.preventDefault();
             }}
           >
             ←
@@ -258,10 +293,8 @@ function Workspace({
               download
               className={button.secondary}
               onClick={(e) => {
-                // Save pending text first so the file matches what is on screen.
                 e.preventDefault();
-                // eslint-disable-next-line @next/next/no-location-assign-relative-destination
-                void saver.flush().then(() => window.location.assign(exportUrl));
+                downloadMarkdown();
               }}
             >
               Export .md
@@ -273,6 +306,33 @@ function Workspace({
             )}
           </div>
         </div>
+        {editor && (
+          <EditorMenus
+            editor={editor}
+            role={doc.role}
+            onNewDocument={() => {
+              if (mayLeave()) void createAndOpen({});
+            }}
+            onMakeCopy={() =>
+              // The copy holds what is on screen, so it is also a way out of a conflict.
+              void createAndOpen({
+                title: `Copy of ${committedTitle}`.slice(0, MAX_TITLE_LENGTH),
+                content: editor.getHTML(),
+              })
+            }
+            onDownloadMarkdown={downloadMarkdown}
+            onRename={() =>
+              setTimeout(() => {
+                const input = document.getElementById("document-title") as HTMLInputElement | null;
+                input?.focus();
+                input?.select();
+              }, 0)
+            }
+            onHistory={() => setPanel("history")}
+            onDelete={() => setConfirmingDelete(true)}
+            onComment={() => setPanel("comments")}
+          />
+        )}
         {editor && (
           <div className="mt-1">
             <EditorToolbar
@@ -286,7 +346,7 @@ function Workspace({
 
       {doc.role !== "owner" && (
         <p
-          className={`border-b px-4 py-1.5 text-sm ${
+          className={`print-hide border-b px-4 py-1.5 text-sm ${
             canEdit
               ? "border-emerald-200 bg-emerald-50 text-emerald-900"
               : "border-amber-300 bg-amber-50 text-amber-900"
@@ -300,7 +360,7 @@ function Workspace({
       {saveState.kind === "conflict" && (
         <div
           role="alert"
-          className="flex flex-wrap items-center gap-3 border-b border-amber-400 bg-amber-50 px-4 py-2 text-sm text-amber-950"
+          className="print-hide flex flex-wrap items-center gap-3 border-b border-amber-400 bg-amber-50 px-4 py-2 text-sm text-amber-950"
         >
           <p className="min-w-60 flex-1">
             <strong className="block">
@@ -325,8 +385,14 @@ function Workspace({
         </div>
       )}
 
-      <div className="relative flex min-h-0 flex-1">
-        <div className="min-w-0 flex-1 overflow-auto bg-[#f1f3f4] px-3 py-5">
+      {actionError && (
+        <div className="print-hide px-4 py-2">
+          <ErrorAlert message={actionError} onDismiss={() => setActionError(null)} />
+        </div>
+      )}
+
+      <div className="editor-body relative flex min-h-0 flex-1">
+        <div className="editor-canvas min-w-0 flex-1 overflow-auto bg-[#f1f3f4] px-3 py-5">
           <div className="doc-page">
             {editor ? (
               <EditorContent editor={editor} />
@@ -338,7 +404,7 @@ function Workspace({
         {panel && (
           <aside
             aria-label="Document panel"
-            className="absolute inset-y-0 right-0 z-20 flex w-80 max-w-full flex-col border-l border-zinc-200 bg-white shadow-lg lg:static lg:shadow-none"
+            className="print-hide absolute inset-y-0 right-0 z-20 flex w-80 max-w-full flex-col border-l border-zinc-200 bg-white shadow-lg lg:static lg:shadow-none"
           >
             <div role="tablist" className="flex border-b border-zinc-200 text-sm">
               <PanelTab label="Comments" active={panel === "comments"} onClick={() => togglePanel("comments")} />
@@ -380,6 +446,27 @@ function Workspace({
 
       {editor && <StatusBar editor={editor} />}
 
+      {confirmingDelete && (
+        <Modal title="Delete document?" onClose={() => setConfirmingDelete(false)}>
+          <p className="text-sm break-words">
+            <strong>{committedTitle}</strong> will be permanently deleted, including for
+            everyone it is shared with.
+          </p>
+          <div className="mt-4 flex justify-end gap-2">
+            <button
+              type="button"
+              className={button.secondary}
+              onClick={() => setConfirmingDelete(false)}
+            >
+              Cancel
+            </button>
+            <button type="button" className={button.danger} disabled={deleting} onClick={deleteDocument}>
+              Delete
+            </button>
+          </div>
+        </Modal>
+      )}
+
       {sharing && (
         <ShareDialog
           documentId={doc.id}
@@ -403,7 +490,7 @@ function StatusBar({ editor }: { editor: Editor }) {
     }),
   });
   return (
-    <div className="flex justify-end gap-4 border-t border-zinc-200 bg-white px-4 py-1 text-xs text-zinc-500">
+    <div className="print-hide flex justify-end gap-4 border-t border-zinc-200 bg-white px-4 py-1 text-xs text-zinc-500">
       <span>{counts.words} words</span>
       <span>{counts.characters} characters</span>
     </div>
@@ -454,6 +541,7 @@ function Title({
   return (
     <div className="w-80 max-w-full min-w-0">
       <input
+        id="document-title"
         aria-label="Document title"
         value={value}
         readOnly={readOnly}
