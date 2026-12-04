@@ -1,8 +1,14 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import type { ShareEntry, ShareRole, User } from "@/lib/types";
+import type {
+  GeneralAccess as GeneralAccessValue,
+  ShareEntry,
+  ShareRole,
+  User,
+} from "@/lib/types";
 import { api, errorMessage } from "./api";
+import { GeneralAccess } from "./share/GeneralAccess";
 import { ErrorAlert, Modal, button } from "./ui";
 
 export function ShareDialog({
@@ -11,6 +17,8 @@ export function ShareDialog({
   owner,
   shares,
   onChange,
+  generalAccess,
+  onAccessChange,
   onClose,
 }: {
   documentId: string;
@@ -18,6 +26,8 @@ export function ShareDialog({
   owner: User;
   shares: ShareEntry[];
   onChange: (shares: ShareEntry[]) => void;
+  generalAccess: GeneralAccessValue;
+  onAccessChange: (access: GeneralAccessValue) => void;
   onClose: () => void;
 }) {
   const [email, setEmail] = useState("");
@@ -159,11 +169,17 @@ export function ShareDialog({
         <p className="text-sm text-zinc-500">Not shared with anyone yet.</p>
       )}
 
+      <GeneralAccess documentId={documentId} access={generalAccess} onChange={onAccessChange} />
+
       <div className="mt-4 flex flex-wrap items-center gap-3 border-t border-zinc-200 pt-4">
         <button type="button" className={button.secondary} onClick={() => void copyLink()}>
           Copy link
         </button>
-        <p className="text-xs text-zinc-500">Only people with access can open this link</p>
+        <p className="text-xs text-zinc-500">
+          {generalAccess === "restricted"
+            ? "Only people with access can open this link"
+            : "Anyone signed in to Ajaia can open this link"}
+        </p>
       </div>
       {/* Inside the dialog so it shows above the backdrop. */}
       <div

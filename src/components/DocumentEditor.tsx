@@ -10,6 +10,7 @@ import { createSaver, registerSaver, type SaveState } from "./autosave";
 import { COMMENT_ANCHOR_EVENT, CommentAnchors } from "./comments/CommentAnchors";
 import CommentsPanel from "./comments/CommentsPanel";
 import { FindReplace, FindReplaceBar } from "./editor-addons/find-replace";
+import { Notice } from "./Notice";
 import { Ruler, type Margins } from "./editor-addons/ruler/Ruler";
 import { EditorMenus } from "./editor/EditorMenus";
 import { EditorToolbar } from "./editor/EditorToolbar";
@@ -51,26 +52,14 @@ export function DocumentEditor({ id, currentUser }: { id: string; currentUser: U
     setVersion((v) => v + 1);
   };
 
-  if (load.kind === "loading") {
-    return <p className="p-8 text-center text-sm text-zinc-500">Loading document…</p>;
-  }
+  if (load.kind === "loading") return <DocumentSkeleton />;
   if (load.kind === "error") {
     const missing = load.status === 404 || load.status === 403;
     return (
-      <div className="mx-auto mt-10 max-w-md rounded-lg border border-zinc-200 bg-white p-6 text-center">
-        <h1 className="text-lg font-semibold">
-          {missing ? "Document unavailable" : "Couldn't open this document"}
-        </h1>
-        <p className="mt-2 text-sm text-zinc-600">{load.message}</p>
-        {missing && (
-          <p className="mt-1 text-sm text-zinc-600">
-            It may have been deleted, or you don&apos;t have access to it.
-          </p>
-        )}
-        <Link href="/documents" className={`${button.primary} mt-4 inline-block`}>
-          Back to documents
-        </Link>
-      </div>
+      <Notice title={missing ? "Document unavailable" : "Couldn't open this document"}>
+        <p>{load.message}</p>
+        {missing && <p>It may have been deleted, or you don&apos;t have access to it.</p>}
+      </Notice>
     );
   }
   return (
@@ -80,6 +69,31 @@ export function DocumentEditor({ id, currentUser }: { id: string; currentUser: U
       currentUser={currentUser}
       onReload={reload}
     />
+  );
+}
+
+/** Grey placeholder shaped like the editor, shown while the document loads. */
+function DocumentSkeleton() {
+  return (
+    <div role="status" className="h-full animate-pulse bg-[#f1f3f4]">
+      <span className="sr-only">Loading document…</span>
+      <div aria-hidden="true">
+        <div className="space-y-2 border-b border-zinc-200 bg-white px-4 py-3">
+          <div className="h-5 w-52 max-w-full rounded bg-zinc-200" />
+          <div className="h-3 w-64 max-w-full rounded bg-zinc-100" />
+          <div className="h-9 rounded-3xl bg-[#edf2fa]" />
+        </div>
+        <div className="px-3 py-5">
+          <div className="doc-page space-y-4 p-[8%]">
+            <div className="h-7 w-2/5 rounded bg-zinc-200" />
+            {["w-full", "w-11/12", "w-full", "w-3/5"].map((width, i) => (
+              <div key={i} className={`h-3 rounded bg-zinc-100 ${width}`} />
+            ))}
+            <div className="h-64" />
+          </div>
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -112,9 +126,18 @@ function Workspace({
   const [title, setTitle] = useState(doc.title); // what the input shows
   const [committedTitle, setCommittedTitle] = useState(doc.title);
   const [shares, setShares] = useState(doc.shares);
+  const [generalAccess, setGeneralAccess] = useState(doc.generalAccess);
   const [sharing, setSharing] = useState(false);
   const [panel, setPanel] = useState<Panel>(null);
   const [margins, setMargins] = useState(DEFAULT_MARGINS);
+
+  // The browser tab carries the document's name.
+  useEffect(() => {
+    document.title = `${committedTitle} – Ajaia Docs`;
+    return () => {
+      document.title = "Documents – Ajaia Docs";
+    };
+  }, [committedTitle]);
   const presence = usePresence(doc.id);
   const router = useRouter();
   const [actionError, setActionError] = useState<string | null>(null);
@@ -378,9 +401,11 @@ function Workspace({
               : "border-amber-300 bg-amber-50 text-amber-900"
           }`}
         >
-          {canEdit
-            ? `You can edit · Shared by ${doc.owner.name}`
-            : `View only — shared by ${doc.owner.name}`}
+          {doc.viaLink
+            ? `You have access through a link · ${canEdit ? "You can edit" : "View only"} · Owned by ${doc.owner.name}`
+            : canEdit
+              ? `You can edit · Shared by ${doc.owner.name}`
+              : `View only — shared by ${doc.owner.name}`}
         </p>
       )}
       {saveState.kind === "conflict" && (
@@ -516,6 +541,8 @@ function Workspace({
           owner={doc.owner}
           shares={shares}
           onChange={setShares}
+          generalAccess={generalAccess}
+          onAccessChange={setGeneralAccess}
           onClose={() => setSharing(false)}
         />
       )}
