@@ -154,6 +154,10 @@ function renderInline(nodes: Node[]): string {
       case "u":
         out += wrap("<u>", inner(), "</u>");
         break;
+      case "mark":
+        // Highlight has no CommonMark syntax; <mark> renders in GitHub and most previews.
+        out += wrap("<mark>", inner(), "</mark>");
+        break;
       case "s":
       case "del":
       case "strike":
@@ -252,13 +256,32 @@ function renderBlocks(nodes: Node[]): string[] {
   return blocks;
 }
 
+/**
+ * Children of a list item as the Markdown renderer should see them. The editor
+ * wraps task items as <li><label><input></label><div>content</div></li>: the
+ * label is only the checkbox widget (dropped, the state is read from
+ * data-checked) and the div is just a wrapper (unwrapped).
+ */
+function listItemChildren(li: ElementNode): Node[] {
+  const out: Node[] = [];
+  for (const n of li.children) {
+    if (n.type === "el" && n.tag === "label") continue;
+    if (n.type === "el" && n.tag === "div") out.push(...listItemChildren(n));
+    else out.push(n);
+  }
+  return out;
+}
+
 function renderList(list: ElementNode): string {
   const ordered = list.tag === "ol";
   const start = ordered ? parseInt(attr(list.attrs, "start") ?? "1", 10) || 1 : 1;
+  const taskList = attr(list.attrs, "data-type") === "taskList";
   const lines: string[] = [];
   let index = 0;
   for (const child of list.children) {
     if (child.type !== "el" || child.tag !== "li") continue;
+    const isTask = taskList || attr(child.attrs, "data-type") === "taskItem";
+    const box = isTask ? (attr(child.attrs, "data-checked") === "true" ? "[x] " : "[ ] ") : "";
     const marker = ordered ? `${start + index}.` : "-";
     index++;
     const indent = " ".repeat(marker.length + 1);
@@ -272,7 +295,7 @@ function renderList(list: ElementNode): string {
       if (text) paragraphs.push(text);
       buffer = [];
     };
-    for (const n of child.children) {
+    for (const n of listItemChildren(child)) {
       if (n.type === "el" && (n.tag === "ul" || n.tag === "ol")) {
         flush();
         const sub = renderList(n);
@@ -291,7 +314,7 @@ function renderList(list: ElementNode): string {
     flush();
 
     const head = (paragraphs[0] ?? "").split("\n").join(`\n${indent}`);
-    lines.push(`${marker} ${head}`.trimEnd());
+    lines.push(`${marker} ${box}${head}`.trimEnd());
     for (const p of paragraphs.slice(1)) lines.push("", `${indent}${p.split("\n").join(`\n${indent}`)}`);
     for (const sub of nested) lines.push(sub.split("\n").map((l) => `${indent}${l}`).join("\n"));
   }

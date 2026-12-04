@@ -56,7 +56,7 @@ describe("htmlToMarkdown", () => {
   });
 
   it("keeps only the text of unknown tags and drops script and style content", () => {
-    expect(md('<p>a <span class="x">b</span> <mark>c</mark></p>')).toBe("a b c\n");
+    expect(md('<p>a <span class="x">b</span> <abbr>c</abbr></p>')).toBe("a b c\n");
     expect(md("<p>safe</p><script>alert(1)</script><style>p{}</style>")).toBe("safe\n");
   });
 
@@ -94,6 +94,57 @@ describe("htmlToMarkdown", () => {
     expect(md(html)).toBe(
       "# Plan\n\nIntro with **bold** and *italic*.\n\n## Steps\n\n1. First\n2. Second\n\n- <u>Underlined</u> item\n",
     );
+  });
+});
+
+// HTML below is what the editor actually stores (read back from the API after
+// ticking a box and after the editor re-serialised a document), not hand-written.
+const REAL_TASK_LIST =
+  '<h1>To-do list</h1><ul data-type="taskList">' +
+  '<li data-checked="true" data-type="taskItem"><label><input type="checkbox" checked="checked"><span></span></label><div><p>Add a task</p></div></li>' +
+  '<li data-checked="false" data-type="taskItem"><label><input type="checkbox"><span></span></label><div><p>Add another task</p></div></li>' +
+  "</ul><p></p>";
+
+const REAL_MARKS =
+  '<p style="text-align: center;"><mark data-color="#fef08a" style="background-color: rgb(254, 240, 138); color: inherit;">hl</mark> <s>strike</s> ' +
+  '<a target="_blank" rel="noopener noreferrer nofollow" href="https://example.com/a?b=1">link</a> ' +
+  '<span style="color: rgb(220, 38, 38);">red</span> <span style="font-family: Georgia;">serif</span> <span style="font-size: 14pt;">big</span> ' +
+  "<strong><em>be</em></strong></p><blockquote><p>quoted</p></blockquote>" +
+  '<ul data-type="taskList"><li data-checked="true" data-type="taskItem"><label><input type="checkbox" checked="checked"><span></span></label><div><p>done</p>' +
+  '<ul data-type="taskList"><li data-checked="false" data-type="taskItem"><label><input type="checkbox"><span></span></label><div><p>sub</p></div></li></ul>' +
+  "</div></li></ul><p></p>";
+
+describe("htmlToMarkdown with real editor output", () => {
+  it("keeps the checked state of task list items", () => {
+    expect(md(REAL_TASK_LIST)).toBe("# To-do list\n\n- [x] Add a task\n- [ ] Add another task\n");
+  });
+
+  it("renders nested task items under their parent with the right state", () => {
+    const html =
+      '<ul data-type="taskList"><li data-checked="false" data-type="taskItem"><label><input type="checkbox"><span></span></label><div><p>parent</p>' +
+      '<ul data-type="taskList"><li data-checked="true" data-type="taskItem"><label><input type="checkbox" checked="checked"><span></span></label><div><p>child</p></div></li></ul>' +
+      "</div></li></ul>";
+    expect(md(html)).toBe("- [ ] parent\n  - [x] child\n");
+  });
+
+  it("does not treat an ordinary bullet list as a checklist", () => {
+    expect(md("<ul><li><p>a</p></li></ul>")).toBe("- a\n");
+  });
+
+  it("escapes text that looks like a checkbox in a normal paragraph", () => {
+    expect(md("<p>[x] not a task</p>")).toBe("\\[x\\] not a task\n");
+  });
+
+  it("converts highlight, strike, link, font, colour and size spans, quote and alignment", () => {
+    expect(md(REAL_MARKS)).toBe(
+      "<mark>hl</mark> ~~strike~~ [link](https://example.com/a?b=1) red serif big ***be***\n\n" +
+        "> quoted\n\n" +
+        "- [x] done\n  - [ ] sub\n",
+    );
+  });
+
+  it("ignores text-align and keeps only the text of style spans", () => {
+    expect(md('<p style="text-align: right;"><span style="color: red;">x</span></p>')).toBe("x\n");
   });
 });
 
