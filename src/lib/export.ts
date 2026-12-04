@@ -11,23 +11,23 @@
 
 // ---------- tiny HTML parser ----------
 
-interface TextNode {
+export interface TextNode {
   type: "text";
   text: string;
 }
-interface ElementNode {
+export interface ElementNode {
   type: "el";
   tag: string;
   attrs: string;
   children: Node[];
 }
-type Node = TextNode | ElementNode;
+export type Node = TextNode | ElementNode;
 
 const VOID_TAGS = new Set(["br", "hr", "img", "input", "meta", "link", "wbr"]);
 const DROP_CONTENT_TAGS = new Set(["script", "style", "head", "template"]);
 const TOKEN = /<!--[\s\S]*?-->|<(\/?)([a-zA-Z][a-zA-Z0-9-]*)((?:"[^"]*"|'[^']*'|[^>"'])*)>|([^<]+)|</g;
 
-function parse(html: string): Node[] {
+export function parse(html: string): Node[] {
   const root: ElementNode = { type: "el", tag: "#root", attrs: "", children: [] };
   const stack: ElementNode[] = [root];
   const top = () => stack[stack.length - 1];
@@ -118,7 +118,7 @@ function wrap(open: string, text: string, close = open): string {
   return `${lead}${open}${text.trim()}${close}${trail}`;
 }
 
-function attr(attrs: string, name: string): string | null {
+export function attr(attrs: string, name: string): string | null {
   const m = new RegExp(`(?:^|\\s)${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, "i").exec(attrs);
   return m ? decodeEntities(m[1] ?? m[2] ?? m[3] ?? "") : null;
 }
@@ -130,7 +130,7 @@ const BLOCK_TAGS = new Set([
   "blockquote", "pre", "hr", "section", "article", "header", "footer", "table",
 ]);
 
-const isBlock = (n: Node): n is ElementNode => n.type === "el" && BLOCK_TAGS.has(n.tag);
+export const isBlock = (n: Node): n is ElementNode => n.type === "el" && BLOCK_TAGS.has(n.tag);
 
 function renderInline(nodes: Node[]): string {
   let out = "";
@@ -278,7 +278,7 @@ function renderBlocks(nodes: Node[]): string[] {
  * label is only the checkbox widget (dropped, the state is read from
  * data-checked) and the div is just a wrapper (unwrapped).
  */
-function listItemChildren(li: ElementNode): Node[] {
+export function listItemChildren(li: ElementNode): Node[] {
   const out: Node[] = [];
   for (const n of li.children) {
     if (n.type === "el" && n.tag === "label") continue;
