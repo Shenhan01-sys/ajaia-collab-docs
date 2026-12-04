@@ -1,0 +1,319 @@
+// Markdown export. A small, dependency-free HTML to Markdown converter written
+// for the node set our TipTap editor produces: paragraphs, headings, bold,
+// italic, underline, lists (nested), line breaks. A few extra nodes that TipTap
+// shortcuts can create (links, code, blockquote, horizontal rule) are handled
+// too. Any other tag keeps its text and loses the tag.
+//
+// Known limits: empty paragraphs are dropped (Markdown has no blank-paragraph
+// node), underline stays as inline <u>…</u> because Markdown has no underline.
+
+// ---------- tiny HTML parser ----------
+
+interface TextNode {
+  type: "text";
+  text: string;
+}
+interface ElementNode {
+  type: "el";
+  tag: string;
+  attrs: string;
+  children: Node[];
+}
+type Node = TextNode | ElementNode;
+
+const VOID_TAGS = new Set(["br", "hr", "img", "input", "meta", "link", "wbr"]);
+const DROP_CONTENT_TAGS = new Set(["script", "style", "head", "template"]);
+const TOKEN = /<!--[\s\S]*?-->|<(\/?)([a-zA-Z][a-zA-Z0-9-]*)((?:"[^"]*"|'[^']*'|[^>"'])*)>|([^<]+)|</g;
+
+function parse(html: string): Node[] {
+  const root: ElementNode = { type: "el", tag: "#root", attrs: "", children: [] };
+  const stack: ElementNode[] = [root];
+  const top = () => stack[stack.length - 1];
+  let m: RegExpExecArray | null;
+  TOKEN.lastIndex = 0;
+  while ((m = TOKEN.exec(html))) {
+    if (m[4] !== undefined) {
+      top().children.push({ type: "text", text: m[4] });
+    } else if (m[2] !== undefined) {
+      const tag = m[2].toLowerCase();
+      const attrs = m[3] ?? "";
+      if (m[1]) {
+        // closing tag: pop to the nearest matching open tag, ignore stray ones
+        for (let i = stack.length - 1; i > 0; i--) {
+          if (stack[i].tag === tag) {
+            stack.length = i;
+            break;
+          }
+        }
+      } else {
+        const el: ElementNode = { type: "el", tag, attrs, children: [] };
+        top().children.push(el);
+        if (!VOID_TAGS.has(tag) && !attrs.trimEnd().endsWith("/")) stack.push(el);
+      }
+    } else if (m[0] === "<") {
+      top().children.push({ type: "text", text: "<" });
+    }
+    // comments fall through and are skipped
+  }
+  return root.children;
+}
+
+// ---------- text helpers ----------
+
+const NAMED_ENTITIES: Record<string, string> = {
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+  nbsp: " ",
+  ndash: "–",
+  mdash: "—",
+  hellip: "…",
+  lsquo: "‘",
+  rsquo: "’",
+  ldquo: "“",
+  rdquo: "”",
+};
+
+export function decodeEntities(s: string): string {
+  return s.replace(/&(#x[0-9a-fA-F]+|#[0-9]+|[a-zA-Z]+);/g, (whole, body: string) => {
+    if (body[0] === "#") {
+      const code = body[1] === "x" || body[1] === "X" ? parseInt(body.slice(2), 16) : parseInt(body.slice(1), 10);
+      if (!Number.isFinite(code) || code < 0 || code > 0x10ffff) return whole;
+      try {
+        return String.fromCodePoint(code);
+      } catch {
+        return whole;
+      }
+    }
+    return NAMED_ENTITIES[body] ?? whole;
+  });
+}
+
+/** Escapes characters that would be read as Markdown or HTML syntax. */
+function escapeText(s: string): string {
+  return s.replace(/([\\`*_<\[\]])/g, "\\$1");
+}
+
+/** Escapes block syntax at the start of each line (heading, quote, list). */
+function escapeLineStarts(s: string): string {
+  return s
+    .split("  \n")
+    .map((line) =>
+      line
+        .replace(/^(\s*)(#{1,6}(?=\s|$)|>|[-+](?=\s|$))/, "$1\\$2")
+        .replace(/^(\s*)(\d+)([.)])(?=\s|$)/, "$1$2\\$3"),
+    )
+    .join("  \n");
+}
+
+/** Wraps text in a marker, keeping edge whitespace outside so the Markdown stays valid. */
+function wrap(open: string, text: string, close = open): string {
+  if (!text.trim()) return text;
+  const lead = text.match(/^\s*/)?.[0] ?? "";
+  const trail = text.match(/\s*$/)?.[0] ?? "";
+  return `${lead}${open}${text.trim()}${close}${trail}`;
+}
+
+function attr(attrs: string, name: string): string | null {
+  const m = new RegExp(`(?:^|\\s)${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, "i").exec(attrs);
+  return m ? decodeEntities(m[1] ?? m[2] ?? m[3] ?? "") : null;
+}
+
+// ---------- rendering ----------
+
+const BLOCK_TAGS = new Set([
+  "p", "div", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "li",
+  "blockquote", "pre", "hr", "section", "article", "header", "footer",
+]);
+
+const isBlock = (n: Node): n is ElementNode => n.type === "el" && BLOCK_TAGS.has(n.tag);
+
+function renderInline(nodes: Node[]): string {
+  let out = "";
+  for (const n of nodes) {
+    if (n.type === "text") {
+      out += escapeText(decodeEntities(n.text.replace(/\s+/g, " ")));
+      continue;
+    }
+    if (DROP_CONTENT_TAGS.has(n.tag)) continue;
+    const inner = () => renderInline(n.children);
+    switch (n.tag) {
+      case "br":
+        out += "  \n";
+        break;
+      case "strong":
+      case "b":
+        out += wrap("**", inner());
+        break;
+      case "em":
+      case "i":
+        out += wrap("*", inner());
+        break;
+      case "u":
+        out += wrap("<u>", inner(), "</u>");
+        break;
+      case "s":
+      case "del":
+      case "strike":
+        out += wrap("~~", inner());
+        break;
+      case "code": {
+        const raw = decodeEntities(textOf(n.children));
+        const fence = raw.includes("`") ? "``" : "`";
+        out += raw ? `${fence}${raw}${fence}` : "";
+        break;
+      }
+      case "a": {
+        const href = attr(n.attrs, "href");
+        const text = inner();
+        out += href && /^(https?:|mailto:)/i.test(href.trim()) && text.trim()
+          ? `[${text}](${href.trim().replace(/[()\s]/g, encodeURIComponent)})`
+          : text;
+        break;
+      }
+      default:
+        // Unknown inline tag: keep its text. A stray block tag adds a space.
+        out += inner() + (BLOCK_TAGS.has(n.tag) ? " " : "");
+    }
+  }
+  return out;
+}
+
+/** Plain text of a subtree (used for code, where nothing is escaped). */
+function textOf(nodes: Node[]): string {
+  return nodes
+    .map((n) => (n.type === "text" ? n.text : n.tag === "br" ? "\n" : textOf(n.children)))
+    .join("");
+}
+
+// trim() only touches the ends, so hard breaks ("  \n") in the middle survive.
+const tidy = (s: string): string => escapeLineStarts(s.trim());
+
+/** Renders child nodes as a list of Markdown blocks. */
+function renderBlocks(nodes: Node[]): string[] {
+  const blocks: string[] = [];
+  let buffer: Node[] = [];
+  const flush = () => {
+    const text = tidy(renderInline(buffer));
+    if (text) blocks.push(text);
+    buffer = [];
+  };
+  for (const n of nodes) {
+    if (!isBlock(n)) {
+      buffer.push(n);
+      continue;
+    }
+    flush();
+    switch (n.tag) {
+      case "h1":
+      case "h2":
+      case "h3":
+      case "h4":
+      case "h5":
+      case "h6": {
+        const text = renderInline(n.children).replace(/\s*\n\s*/g, " ").trim();
+        if (text) blocks.push(`${"#".repeat(Number(n.tag[1]))} ${text}`);
+        break;
+      }
+      case "ul":
+      case "ol": {
+        const list = renderList(n);
+        if (list) blocks.push(list);
+        break;
+      }
+      case "blockquote": {
+        const inner = renderBlocks(n.children).join("\n\n");
+        if (inner) blocks.push(inner.split("\n").map((l) => (l ? `> ${l}` : ">")).join("\n"));
+        break;
+      }
+      case "pre": {
+        const raw = decodeEntities(textOf(n.children)).replace(/\n+$/, "");
+        if (raw) blocks.push(`\`\`\`\n${raw}\n\`\`\``);
+        break;
+      }
+      case "hr":
+        blocks.push("---");
+        break;
+      case "li": // li outside a list: treat as a paragraph
+      case "p":
+      default: {
+        // p, div, section, ...: containers of inline content and/or blocks
+        if (n.children.some(isBlock)) blocks.push(...renderBlocks(n.children));
+        else {
+          const text = tidy(renderInline(n.children));
+          if (text) blocks.push(text);
+        }
+      }
+    }
+  }
+  flush();
+  return blocks;
+}
+
+function renderList(list: ElementNode): string {
+  const ordered = list.tag === "ol";
+  const start = ordered ? parseInt(attr(list.attrs, "start") ?? "1", 10) || 1 : 1;
+  const lines: string[] = [];
+  let index = 0;
+  for (const child of list.children) {
+    if (child.type !== "el" || child.tag !== "li") continue;
+    const marker = ordered ? `${start + index}.` : "-";
+    index++;
+    const indent = " ".repeat(marker.length + 1);
+
+    // Direct inline text and <p> become paragraphs; nested lists render below them.
+    const paragraphs: string[] = [];
+    const nested: string[] = [];
+    let buffer: Node[] = [];
+    const flush = () => {
+      const text = tidy(renderInline(buffer));
+      if (text) paragraphs.push(text);
+      buffer = [];
+    };
+    for (const n of child.children) {
+      if (n.type === "el" && (n.tag === "ul" || n.tag === "ol")) {
+        flush();
+        const sub = renderList(n);
+        if (sub) nested.push(sub);
+      } else if (n.type === "el" && n.tag === "p") {
+        flush();
+        const text = tidy(renderInline(n.children));
+        if (text) paragraphs.push(text);
+      } else if (isBlock(n)) {
+        flush();
+        paragraphs.push(...renderBlocks([n]));
+      } else {
+        buffer.push(n);
+      }
+    }
+    flush();
+
+    const head = (paragraphs[0] ?? "").split("\n").join(`\n${indent}`);
+    lines.push(`${marker} ${head}`.trimEnd());
+    for (const p of paragraphs.slice(1)) lines.push("", `${indent}${p.split("\n").join(`\n${indent}`)}`);
+    for (const sub of nested) lines.push(sub.split("\n").map((l) => `${indent}${l}`).join("\n"));
+  }
+  return lines.join("\n");
+}
+
+/** Converts editor HTML to Markdown. Always ends with a single newline (or is empty). */
+export function htmlToMarkdown(html: string): string {
+  const md = renderBlocks(parse(html ?? "")).join("\n\n");
+  return md ? `${md}\n` : "";
+}
+
+/** ASCII-safe file name (without extension) built from a document title. */
+export function safeFilename(title: string): string {
+  const cleaned = title
+    .normalize("NFKD")
+    .replace(/[̀-ͯ]/g, "")
+    .replace(/[^A-Za-z0-9._ -]+/g, "-")
+    .replace(/\s+/g, " ")
+    .replace(/-{2,}/g, "-")
+    .replace(/^[\s.-]+|[\s.-]+$/g, "")
+    .slice(0, 80)
+    .trim();
+  return cleaned || "document";
+}

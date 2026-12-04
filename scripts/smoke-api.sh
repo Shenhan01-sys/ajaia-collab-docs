@@ -74,6 +74,11 @@ check "alice sees owned + bob's share" 200 alice GET "/api/documents/$ID"
 check "bob list has it under shared" 200 bob GET /api/documents
 [ "$(json "[x['id'] for x in d['shared']].count('$ID')")" = "1" ] && echo "ok   listed as shared" || { FAIL=$((FAIL+1)); echo "FAIL listed as shared"; }
 [ "$(json "[x['id'] for x in d['owned']].count('$ID')")" = "0" ] && echo "ok   not listed as owned" || { FAIL=$((FAIL+1)); echo "FAIL not listed as owned"; }
+check "export as owner" 200 alice GET "/api/documents/$ID/export"
+[ "$(cat "$TMP/body")" = "$(printf '# Hi\n\n**bold**')" ] && echo "ok   export body is markdown" || { FAIL=$((FAIL+1)); echo "FAIL export body: $(head -c 120 "$TMP/body")"; }
+check "export as viewer" 200 bob GET "/api/documents/$ID/export"
+check "export without login" 401 - GET "/api/documents/$ID/export"
+check "export without access" 404 carol GET "/api/documents/$ID/export"
 check "upgrade bob to editor" 200 alice POST "/api/documents/$ID/shares" '{"email":"bob@ajaia.test","role":"editor"}'
 [ "$(json "len(d)")" = "1" ] && echo "ok   upsert keeps one share row" || { FAIL=$((FAIL+1)); echo "FAIL upsert"; }
 check "bob can now edit" 200 bob PATCH "/api/documents/$ID" '{"content":"<p>bob was here</p>"}'
