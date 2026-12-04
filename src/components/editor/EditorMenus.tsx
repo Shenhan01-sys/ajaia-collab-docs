@@ -7,9 +7,11 @@ import { useEffect, useState } from "react";
 import type { Role } from "@/lib/types";
 import { openFindReplace } from "../editor-addons/find-replace";
 import { LINE_HEIGHTS } from "../editor-addons/line-height";
-import { Modal } from "../ui";
+import { Modal, button } from "../ui";
 import { MenuBar, type Menu, type MenuItem } from "./MenuBar";
 import { SpecialCharactersModal } from "./SpecialCharactersModal";
+import { applyCaseTransform, formatTodayDate } from "./textTools";
+import { getWordCountReport, type WordCountReport } from "./wordCount";
 
 export interface EditorMenusProps {
   editor: Editor;
@@ -46,6 +48,7 @@ const SHORTCUTS: [string, string][] = [
   ["Find", "Ctrl/⌘ + F"],
   ["Find and replace", "Ctrl + H"],
   ["Print or save as PDF", "Ctrl/⌘ + P"],
+  ["Word count", "Ctrl/⌘ + Shift + C"],
   ["Clear formatting", "Ctrl/⌘ + \\"],
   ["Show this list", "Ctrl/⌘ + /"],
 ];
@@ -54,6 +57,7 @@ export function EditorMenus(props: EditorMenusProps) {
   const { editor, role } = props;
   const [helpOpen, setHelpOpen] = useState(false);
   const [charsOpen, setCharsOpen] = useState(false);
+  const [wordCount, setWordCount] = useState<WordCountReport | null>(null);
   const readOnly = role === "viewer";
 
   useEffect(() => {
@@ -61,6 +65,9 @@ export function EditorMenus(props: EditorMenusProps) {
       if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key === "/") {
         e.preventDefault();
         setHelpOpen(true);
+      } else if ((e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === "c") {
+        e.preventDefault();
+        setWordCount((current) => (current ? null : getWordCountReport(editor)));
       } else if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key === "\\") {
         if (readOnly) return;
         e.preventDefault();
@@ -158,6 +165,7 @@ export function EditorMenus(props: EditorMenusProps) {
         edit("Page break", () => chain().insertPageBreak().run()),
         edit("Table of contents", () => chain().insertTableOfContents().run()),
         edit("Special characters", () => setCharsOpen(true)),
+        edit("Date", () => chain().insertContent(formatTodayDate()).run()),
         "separator",
         { label: "Comment", onSelect: props.onComment },
       ],
@@ -186,11 +194,37 @@ export function EditorMenus(props: EditorMenusProps) {
           edit(`Line spacing ${value}`, () => chain().setLineHeight(value).run()),
         ),
         "separator",
+        {
+          label: "Capitalization: lowercase",
+          disabled: readOnly || editor.state.selection.empty,
+          onSelect: () => applyCaseTransform(editor, "lower"),
+        },
+        {
+          label: "Capitalization: UPPERCASE",
+          disabled: readOnly || editor.state.selection.empty,
+          onSelect: () => applyCaseTransform(editor, "upper"),
+        },
+        {
+          label: "Capitalization: Title Case",
+          disabled: readOnly || editor.state.selection.empty,
+          onSelect: () => applyCaseTransform(editor, "title"),
+        },
+        "separator",
         edit(
           "Clear formatting",
           () => chain().unsetAllMarks().clearNodes().unsetTextAlign().unsetLineHeight().run(),
           "Ctrl/⌘ \\",
         ),
+      ],
+    },
+    {
+      label: "Tools",
+      items: [
+        {
+          label: "Word count",
+          shortcut: "Ctrl/⌘ ⇧ C",
+          onSelect: () => setWordCount(getWordCountReport(editor)),
+        },
       ],
     },
     {
@@ -215,6 +249,62 @@ export function EditorMenus(props: EditorMenusProps) {
             if (!readOnly) editor.view.focus();
           }}
         />
+      )}
+      {wordCount && (
+        <Modal title="Word count" onClose={() => setWordCount(null)}>
+          {wordCount.hasSelection && wordCount.selection ? (
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-zinc-200 text-left text-zinc-500">
+                  <th className="py-1.5 font-medium">Metric</th>
+                  <th className="py-1.5 text-right font-medium">Selection</th>
+                  <th className="py-1.5 text-right font-medium">Document</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-zinc-100">
+                <tr>
+                  <td className="py-2">Words</td>
+                  <td className="py-2 text-right font-medium">{wordCount.selection.words}</td>
+                  <td className="py-2 text-right text-zinc-500">{wordCount.document.words}</td>
+                </tr>
+                <tr>
+                  <td className="py-2">Characters</td>
+                  <td className="py-2 text-right font-medium">{wordCount.selection.characters}</td>
+                  <td className="py-2 text-right text-zinc-500">{wordCount.document.characters}</td>
+                </tr>
+                <tr>
+                  <td className="py-2">Characters excluding spaces</td>
+                  <td className="py-2 text-right font-medium">
+                    {wordCount.selection.charactersNoSpaces}
+                  </td>
+                  <td className="py-2 text-right text-zinc-500">
+                    {wordCount.document.charactersNoSpaces}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          ) : (
+            <dl className="divide-y divide-zinc-100 text-sm">
+              <div className="flex justify-between gap-4 py-2">
+                <dt>Words</dt>
+                <dd className="font-medium">{wordCount.document.words}</dd>
+              </div>
+              <div className="flex justify-between gap-4 py-2">
+                <dt>Characters</dt>
+                <dd className="font-medium">{wordCount.document.characters}</dd>
+              </div>
+              <div className="flex justify-between gap-4 py-2">
+                <dt>Characters excluding spaces</dt>
+                <dd className="font-medium">{wordCount.document.charactersNoSpaces}</dd>
+              </div>
+            </dl>
+          )}
+          <div className="mt-4 flex justify-end">
+            <button type="button" className={button.primary} onClick={() => setWordCount(null)}>
+              Close
+            </button>
+          </div>
+        </Modal>
       )}
       {helpOpen && (
         <Modal title="Keyboard shortcuts" onClose={() => setHelpOpen(false)}>

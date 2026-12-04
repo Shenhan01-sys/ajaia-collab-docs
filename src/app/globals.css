@@ -330,6 +330,7 @@ body {
     margin: 1in;
   }
 
+  html,
   body,
   main,
   .editor-shell,
@@ -342,7 +343,9 @@ body {
     padding: 0 !important;
   }
 
-  .print-hide {
+  .print-hide,
+  .toc-update,
+  dialog {
     display: none !important;
   }
 

@@ -391,6 +391,20 @@ function Workspace({
     }
   }
 
+  async function makeCopy() {
+    setActionError(null);
+    if (canEdit && !saver.atRisk()) await saver.flush();
+    if (saver.atRisk() && !window.confirm(LEAVE_QUESTION)) return;
+    try {
+      const copied = await api<DocumentDetail>(`/api/documents/${doc.id}/copy`, {
+        method: "POST",
+      });
+      router.push(`/documents/${copied.id}`);
+    } catch (e) {
+      setActionError(errorMessage(e));
+    }
+  }
+
   async function deleteDocument() {
     setDeleting(true);
     setActionError(null);
@@ -472,13 +486,7 @@ function Workspace({
             onNewDocument={() => {
               if (mayLeave()) void createAndOpen({});
             }}
-            onMakeCopy={() =>
-              // The copy holds what is on screen, so it is also a way out of a conflict.
-              void createAndOpen({
-                title: `Copy of ${committedTitle}`.slice(0, MAX_TITLE_LENGTH),
-                content: editor.getHTML(),
-              })
-            }
+            onMakeCopy={() => void makeCopy()}
             onDownloadMarkdown={downloadMarkdown}
             onDownloadWord={() => download(`${exportUrl}?format=docx`)}
             onRename={() =>
@@ -552,7 +560,7 @@ function Workspace({
         </div>
       )}
       {saveState.kind === "failed" && (
-        <div className="px-4 py-2">
+        <div className="print-hide px-4 py-2">
           <ErrorAlert
             message={`Your latest changes were not saved: ${saveState.message}. Copy anything you need before leaving this page.`}
           />

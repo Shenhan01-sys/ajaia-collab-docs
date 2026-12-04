@@ -339,6 +339,16 @@ export async function createDocument(
   return created;
 }
 
+/**
+ * Creates a fresh copy owned by the caller with "Copy of <title>" and the
+ * source content, without copying shares, link access, comments, or history.
+ */
+export async function copyDocument(user: User, id: string): Promise<DocumentDetail> {
+  const { row } = await loadReadable(user, id);
+  const title = `Copy of ${str(row.title)}`.slice(0, MAX_TITLE_LENGTH);
+  return createDocument(user, { title, content: str(row.content) });
+}
+
 export async function updateDocument(
   user: User,
   id: string,
