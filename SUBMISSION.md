@@ -4,7 +4,7 @@
 
 - **Live product:** https://ajaia-collab-docs-six.vercel.app
 - **Walkthrough video:** see `VIDEO_URL.txt`
-- **Source code:** `source-code.zip` in this folder (the development vault with decisions, bug book, and agent logs is in `docs/dev-vault/`)
+- **Source code:** https://github.com/Shenhan01-sys/ajaia-collab-docs (also `source-code.zip` in this folder; (the development vault with decisions, bug book, and agent logs is in `docs/dev-vault/`))
 
 ## Folder contents
 
