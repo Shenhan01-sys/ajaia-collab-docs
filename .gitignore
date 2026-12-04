@@ -44,3 +44,4 @@ next-env.d.ts
 local.db*
 *.db-journal
 .vercel
+.next-*/
