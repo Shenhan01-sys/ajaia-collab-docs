@@ -212,7 +212,7 @@ body {
   padding: 0.5rem 5rem 0.5rem 0.75rem;
 }
 
-.ProseMirror div[data-toc].ProseMirror-selectednode {
+.ProseMirror-focused div[data-toc].ProseMirror-selectednode {
   border-color: var(--color-blue-600);
 }
 
