@@ -80,15 +80,19 @@ export class HttpCollabProvider {
    */
   async start(): Promise<boolean> {
     let res = await this.exchange({ since: 0 });
-    if (res.latestSeq === 0) {
+    // Empty updates from seq 0 means either a brand-new document or only a
+    // reset marker left by a version restore: re-seed from the current HTML.
+    if (res.updates.length === 0) {
       if (!this.opts.canEdit) {
         this.destroy();
         return false;
       }
       // Build the state once from the HTML; the server accepts only the first one.
       const update = await this.opts.buildInitialUpdate();
-      await this.exchange({ since: 0, updates: [b64(update)], init: true });
-      res = await this.exchange({ since: 0 });
+      res = await this.exchange({ since: 0, updates: [b64(update)], init: true });
+      if (res.updates.length === 0) {
+        await this.exchange({ since: 0 });
+      }
     }
     this.setStatus("live");
     this.schedule(this.nextDelay());

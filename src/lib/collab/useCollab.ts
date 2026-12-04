@@ -8,7 +8,7 @@ import { Editor, type Extension } from "@tiptap/core";
 import Collaboration, { isChangeOrigin } from "@tiptap/extension-collaboration";
 import CollaborationCaret from "@tiptap/extension-collaboration-caret";
 import { prosemirrorJSONToYDoc } from "@tiptap/y-tiptap";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import * as Y from "yjs";
 import { editorExtensions } from "@/components/editor/extensions";
 import { HttpCollabProvider, type CollabStatus } from "./http-provider";
@@ -18,6 +18,8 @@ export interface UseCollabOptions {
   canEdit: boolean;
   user: { id: string; name: string };
   enabled: boolean;
+  /** Called when the server reset collab state (for example after a version restore). */
+  onReset?: () => void;
 }
 
 export interface CollabHandle {
@@ -62,8 +64,12 @@ interface State {
   status: CollabStatus | "off";
 }
 
-export function useCollab({ documentId, canEdit, user, enabled }: UseCollabOptions): CollabHandle {
+export function useCollab({ documentId, canEdit, user, enabled, onReset }: UseCollabOptions): CollabHandle {
   const [restart, setRestart] = useState(0);
+  const onResetRef = useRef(onReset);
+  useEffect(() => {
+    onResetRef.current = onReset;
+  }, [onReset]);
   const key = `${documentId}|${canEdit}|${restart}`;
   const [loaded, setState] = useState<State | null>(null);
   const state: State =
@@ -84,7 +90,9 @@ export function useCollab({ documentId, canEdit, user, enabled }: UseCollabOptio
         if (!cancelled) setState((s) => (s && s.provider === provider ? { ...s, status } : s));
       },
       onReset: () => {
-        if (!cancelled) setRestart((n) => n + 1);
+        if (cancelled) return;
+        if (onResetRef.current) onResetRef.current();
+        else setRestart((n) => n + 1);
       },
     });
     provider

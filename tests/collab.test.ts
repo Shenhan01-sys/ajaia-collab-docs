@@ -342,4 +342,73 @@ describe("HttpCollabProvider", () => {
     await until(() => reset > 0);
     pa.destroy();
   });
+
+  it("re-seeds from restored content after resetCollab leaves a marker row (B-24)", async () => {
+    const d = await createDocument(alice, { title: "C", content: "<p>v1</p>" });
+    await upsertShare(alice, d.id, bob.email, "editor");
+    await upsertShare(alice, d.id, carol.email, "viewer");
+
+    let aliceReset = 0;
+    let bobReset = 0;
+    const pa = new HttpCollabProvider({
+      documentId: d.id,
+      canEdit: true,
+      fetchImpl: fetchAs(alice, d.id),
+      timing: FAST,
+      onReset: () => aliceReset++,
+      buildInitialUpdate: async () => {
+        const x = new Y.Doc();
+        x.getText("t").insert(0, "v1");
+        return Y.encodeStateAsUpdate(x);
+      },
+    });
+    const pb = new HttpCollabProvider({
+      documentId: d.id,
+      canEdit: true,
+      fetchImpl: fetchAs(bob, d.id),
+      timing: FAST,
+      onReset: () => bobReset++,
+      buildInitialUpdate: async () => {
+        const x = new Y.Doc();
+        x.getText("t").insert(0, "SHOULD NOT RUN");
+        return Y.encodeStateAsUpdate(x);
+      },
+    });
+    expect(await pa.start()).toBe(true);
+    expect(await pb.start()).toBe(true);
+    expect(pb.doc.getText("t").toString()).toBe("v1");
+
+    // Advance document and restore back to v1 via real restoreVersion()
+    await updateDocument(alice, d.id, { content: "<p>v2</p>" }, { forceNewVersion: true });
+    const versions = await listVersions(alice, d.id);
+    await restoreVersion(alice, d.id, versions[versions.length - 1].id);
+
+    await until(() => aliceReset > 0 && bobReset > 0);
+    pa.destroy();
+    pb.destroy();
+
+    // Viewer connecting before any editor re-seeds falls back to HTML (returns false).
+    const pvBefore = provider(carol, d.id, false, "UNUSED");
+    expect(await pvBefore.start()).toBe(false);
+    pvBefore.destroy();
+
+    // Re-connecting editors after restore must re-seed from the restored HTML even though latestSeq > 0.
+    const pa2 = provider(alice, d.id, true, "v1 restored");
+    const pb2 = provider(bob, d.id, true, "SHOULD NOT OVERWRITE");
+    expect(await pa2.start()).toBe(true);
+    expect(await pb2.start()).toBe(true);
+    expect(pa2.doc.getText("t").toString()).toBe("v1 restored");
+    expect(pb2.doc.getText("t").toString()).toBe("v1 restored");
+
+    // Subsequent edits converge across both editors and reach the viewer.
+    const pvAfter = provider(carol, d.id, false, "UNUSED");
+    expect(await pvAfter.start()).toBe(true);
+    pb2.doc.getText("t").insert(11, " + edit");
+    await until(() => pa2.doc.getText("t").toString() === "v1 restored + edit");
+    await until(() => pvAfter.doc.getText("t").toString() === "v1 restored + edit");
+
+    pa2.destroy();
+    pb2.destroy();
+    pvAfter.destroy();
+  });
 });
