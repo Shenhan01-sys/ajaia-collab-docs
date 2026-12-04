@@ -105,7 +105,10 @@ export function insertFootnote(editor: Editor, noteText: string): number {
 
       const marker = schema.text(`[${nextNum}]`, sup ? [sup.create()] : []);
       tr.insert(caretPos, marker);
-      if (sup) tr.removeStoredMark(sup);
+      if (sup) {
+        const inherited = s.doc.resolve(caretPos).marks().filter((m) => m.type !== sup);
+        tr.setStoredMarks(inherited);
+      }
       return true;
     })
     .run();
