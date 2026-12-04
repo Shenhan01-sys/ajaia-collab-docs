@@ -11,6 +11,7 @@ import {
   type DocumentSummary,
 } from "@/lib/types";
 import { ApiRequestError, api, errorMessage } from "./api";
+import { Select } from "./tiptap-ui-primitive/select";
 import { ErrorAlert, Modal, RoleBadge, button } from "./ui";
 import { TrashView } from "./TrashView";
 import { templates, type DocumentTemplate } from "./templates";
@@ -264,8 +265,33 @@ export function DocumentList() {
                       className="mt-1 block w-full rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 sm:w-52"
                     />
                   </label>
-                  <label className="text-xs font-medium text-zinc-600">Owner<select value={ownership} onChange={e => setOwnership(e.target.value)} className="mt-1 block rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900"><option value="anyone">Owned by anyone</option><option value="owned">Owned by me</option><option value="shared">Shared with me</option></select></label>
-                  <label className="text-xs font-medium text-zinc-600">Sort by<select value={sort} onChange={e => setSort(e.target.value)} className="mt-1 block rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900"><option value="modified">Last modified</option><option value="title">Title A–Z</option></select></label>
+                  <div className="flex flex-col gap-1">
+                    <span className="text-xs font-medium text-zinc-600">Owner</span>
+                    <Select
+                      ariaLabel="Owner"
+                      value={ownership}
+                      onValueChange={setOwnership}
+                      options={[
+                        { value: "anyone", label: "Owned by anyone" },
+                        { value: "owned", label: "Owned by me" },
+                        { value: "shared", label: "Shared with me" },
+                      ]}
+                      className="h-[38px] w-full sm:w-44"
+                    />
+                  </div>
+                  <div className="flex flex-col gap-1">
+                    <span className="text-xs font-medium text-zinc-600">Sort by</span>
+                    <Select
+                      ariaLabel="Sort by"
+                      value={sort}
+                      onValueChange={setSort}
+                      options={[
+                        { value: "modified", label: "Last modified" },
+                        { value: "title", label: "Title A–Z" },
+                      ]}
+                      className="h-[38px] w-full sm:w-40"
+                    />
+                  </div>
                 </div>
               )}
             </div>

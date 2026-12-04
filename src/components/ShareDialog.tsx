@@ -9,6 +9,7 @@ import type {
 } from "@/lib/types";
 import { api, errorMessage } from "./api";
 import { GeneralAccess } from "./share/GeneralAccess";
+import { Select } from "./tiptap-ui-primitive/select";
 import { ErrorAlert, Modal, button } from "./ui";
 
 export function ShareDialog({
@@ -98,15 +99,15 @@ export function ShareDialog({
           autoFocus
           className="min-w-0 flex-1 rounded-md border border-zinc-300 px-3 py-1.5 text-sm"
         />
-        <select
-          aria-label="Role"
+        <Select
+          ariaLabel="Role"
           value={role}
-          onChange={(e) => setRole(e.target.value as ShareRole)}
-          className="rounded-md border border-zinc-300 bg-white px-2 text-sm"
-        >
-          <option value="editor">Editor</option>
-          <option value="viewer">Viewer</option>
-        </select>
+          onValueChange={setRole}
+          options={[
+            { value: "editor", label: "Editor" },
+            { value: "viewer", label: "Viewer" },
+          ]}
+        />
         <button type="submit" className={button.primary} disabled={busy}>
           Share
         </button>
@@ -134,19 +135,18 @@ export function ShareDialog({
           <li key={user.id} className="flex items-center justify-between gap-2 py-2">
             <Person user={user} />
             <span className="flex items-center gap-2">
-              <select
-                aria-label={`Role for ${user.name}`}
+              <Select
+                ariaLabel={`Role for ${user.name}`}
                 value={current}
                 disabled={busy}
-                onChange={(e) => {
-                  const next = e.target.value as ShareRole;
+                onValueChange={(next) => {
                   void run(grant(user.email, next), `${user.name} is now ${next}.`);
                 }}
-                className="rounded-md border border-zinc-300 bg-white px-2 py-1 text-sm"
-              >
-                <option value="editor">Editor</option>
-                <option value="viewer">Viewer</option>
-              </select>
+                options={[
+                  { value: "editor", label: "Editor" },
+                  { value: "viewer", label: "Viewer" },
+                ]}
+              />
               <button
                 type="button"
                 aria-label={`Remove access for ${user.name}`}

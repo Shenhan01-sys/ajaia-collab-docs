@@ -3,6 +3,7 @@
 import { useState } from "react";
 import type { DocumentDetail, GeneralAccess as Access } from "@/lib/types";
 import { api, errorMessage } from "../api";
+import { Select } from "../tiptap-ui-primitive/select";
 import { ErrorAlert } from "../ui";
 
 const HELP: Record<Access, string> = {
@@ -10,8 +11,6 @@ const HELP: Record<Access, string> = {
   viewer: "Anyone in Ajaia with the link can view.",
   editor: "Anyone in Ajaia with the link can edit.",
 };
-
-const selectClass = "rounded-md border border-zinc-300 bg-white px-2 py-1 text-sm";
 
 /** "General access" section of the share dialog. The dialog is owner only. */
 export function GeneralAccess({
@@ -48,28 +47,28 @@ export function GeneralAccess({
         General access
       </h3>
       <div className="flex flex-wrap items-center gap-2">
-        <select
-          aria-label="General access"
+        <Select
+          ariaLabel="General access"
           value={access === "restricted" ? "restricted" : "link"}
           disabled={busy}
           // Turning the link on starts with the safer role.
-          onChange={(e) => void change(e.target.value === "restricted" ? "restricted" : "viewer")}
-          className={selectClass}
-        >
-          <option value="restricted">Restricted</option>
-          <option value="link">Anyone in Ajaia with the link</option>
-        </select>
+          onValueChange={(val) => void change(val === "restricted" ? "restricted" : "viewer")}
+          options={[
+            { value: "restricted", label: "Restricted" },
+            { value: "link", label: "Anyone in Ajaia with the link" },
+          ]}
+        />
         {access !== "restricted" && (
-          <select
-            aria-label="Role for anyone with the link"
+          <Select
+            ariaLabel="Role for anyone with the link"
             value={access}
             disabled={busy}
-            onChange={(e) => void change(e.target.value as Access)}
-            className={selectClass}
-          >
-            <option value="viewer">Viewer</option>
-            <option value="editor">Editor</option>
-          </select>
+            onValueChange={(val) => void change(val as Access)}
+            options={[
+              { value: "viewer", label: "Viewer" },
+              { value: "editor", label: "Editor" },
+            ]}
+          />
         )}
       </div>
       <p className="mt-1 text-xs text-zinc-500">{HELP[access]}</p>

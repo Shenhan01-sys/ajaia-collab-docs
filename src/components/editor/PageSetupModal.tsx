@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import type { PageOrientation, PageSettings, PaperSize } from "@/lib/types";
+import { Select } from "../tiptap-ui-primitive/select";
 import { Modal, button } from "../ui";
 import {
   MAX_HORIZONTAL_MARGIN_SUM_PX,
@@ -97,18 +98,17 @@ export function PageSetupModal({ value, onApply, onClose }: PageSetupModalProps)
           <label htmlFor="page-setup-paper" className="mb-1.5 block font-medium text-zinc-700">
             Paper size
           </label>
-          <select
+          <Select<PaperSize>
             id="page-setup-paper"
+            ariaLabel="Paper size"
             value={paperSize}
-            onChange={(e) => setPaperSize(e.target.value as PaperSize)}
-            className="w-full rounded-md border border-zinc-300 bg-white px-3 py-1.5"
-          >
-            {(Object.keys(PAPER_SPECS) as PaperSize[]).map((size) => (
-              <option key={size} value={size}>
-                {PAPER_SPECS[size].label}
-              </option>
-            ))}
-          </select>
+            onValueChange={setPaperSize}
+            className="w-full"
+            options={(Object.keys(PAPER_SPECS) as PaperSize[]).map((size) => ({
+              value: size,
+              label: PAPER_SPECS[size].label,
+            }))}
+          />
         </div>
 
         <fieldset>

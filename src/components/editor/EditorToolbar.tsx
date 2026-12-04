@@ -19,6 +19,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/tiptap-ui-primitive/popover";
+import { Select, type SelectOption } from "@/components/tiptap-ui-primitive/select";
 import { InsertImageButton } from "../editor-addons/image/InsertImageButton";
 import { LineHeightButton } from "../editor-addons/line-height/LineHeightButton";
 import { applyFormatMarks, captureFormatMarks } from "./formatPainter";
@@ -52,9 +53,6 @@ const COLORS = [
 ] as const;
 
 export type EditMode = "editing" | "suggesting" | "viewing";
-
-const selectClass =
-  "h-8 rounded-md border border-transparent bg-transparent px-1 text-sm hover:bg-zinc-200/60 disabled:opacity-40";
 
 export function EditorToolbar({
   editor,
@@ -158,22 +156,19 @@ export function EditorToolbar({
           if ((e.target as Element).closest("button")) e.preventDefault();
         }}
         // One scrollable row on phones, wrapping rows on wider screens.
-        className="flex items-center gap-0.5 overflow-x-auto rounded-3xl bg-[#edf2fa] px-3 py-1 md:flex-wrap [&_button]:shrink-0 [&_select]:shrink-0"
+        className="flex items-center gap-0.5 overflow-x-auto rounded-3xl bg-[#edf2fa] px-3 py-1 md:flex-wrap [&_button]:shrink-0"
       >
         {/* A view setting, so it stays usable for viewers. */}
-        <select
-          aria-label="Zoom"
+        <Select
+          ariaLabel="Zoom"
           title="Zoom"
-          className={`${selectClass} w-[4.5rem]`}
-          value={zoom}
-          onChange={(e) => onZoomChange(Number(e.target.value))}
-        >
-          {ZOOM_LEVELS.map((level) => (
-            <option key={level} value={level}>
-              {level}%
-            </option>
-          ))}
-        </select>
+          variant="toolbar"
+          restoreFocusOnSelect={false}
+          value={String(zoom)}
+          options={ZOOM_LEVELS.map((level) => ({ value: String(level), label: `${level}%` }))}
+          onValueChange={(val) => onZoomChange(Number(val))}
+          className="w-[4.75rem]"
+        />
         <Divider />
         {/* A disabled fieldset switches off every control for viewers. */}
         <fieldset disabled={disabled} className="contents">
@@ -206,63 +201,67 @@ export function EditorToolbar({
             </svg>
           </Button>
           <Divider />
-          <select
-            aria-label="Text style"
+          <Select
+            ariaLabel="Text style"
             title="Text style (Ctrl/⌘ + Alt + 0–3)"
-            className={`${selectClass} w-32`}
-            value={state.heading}
-            onChange={(e) => {
-              const level = Number(e.target.value) as 0 | 1 | 2 | 3;
+            variant="toolbar"
+            restoreFocusOnSelect={false}
+            disabled={disabled}
+            value={String(state.heading)}
+            options={[
+              { value: "0", label: "Normal text" },
+              { value: "1", label: "Heading 1", style: { fontSize: "1.1rem", fontWeight: 700 } },
+              { value: "2", label: "Heading 2", style: { fontSize: "1rem", fontWeight: 700 } },
+              { value: "3", label: "Heading 3", style: { fontSize: "0.9rem", fontWeight: 600 } },
+            ]}
+            onValueChange={(val) => {
+              const level = Number(val) as 0 | 1 | 2 | 3;
               if (level === 0) chain().setParagraph().run();
               else chain().setHeading({ level }).run();
             }}
-          >
-            <option value={0}>Normal text</option>
-            <option value={1}>Heading 1</option>
-            <option value={2}>Heading 2</option>
-            <option value={3}>Heading 3</option>
-          </select>
+            className="w-32"
+          />
           <Divider />
-          <select
-            aria-label="Font"
+          <Select
+            ariaLabel="Font"
             title="Font"
-            className={`${selectClass} w-32`}
+            variant="toolbar"
+            restoreFocusOnSelect={false}
+            disabled={disabled}
             value={state.font}
-            onChange={(e) => {
-              if (e.target.value) chain().setFontFamily(e.target.value).run();
+            options={[
+              { value: "", label: "Default font" },
+              ...FONTS.map((f) => ({ value: f.value, label: f.label, style: { fontFamily: f.value } })),
+              ...(state.font && !FONTS.some((f) => f.value === state.font)
+                ? [{ value: state.font, label: state.font.split(",")[0] }]
+                : []),
+            ]}
+            onValueChange={(val) => {
+              if (val) chain().setFontFamily(val).run();
               else chain().unsetFontFamily().run();
             }}
-          >
-            <option value="">Default font</option>
-            {FONTS.map((f) => (
-              <option key={f.label} value={f.value}>
-                {f.label}
-              </option>
-            ))}
-            {state.font && !FONTS.some((f) => f.value === state.font) && (
-              <option value={state.font}>{state.font.split(",")[0]}</option>
-            )}
-          </select>
-          <select
-            aria-label="Font size"
+            className="w-32"
+          />
+          <Select
+            ariaLabel="Font size"
             title="Font size (pt)"
-            className={`${selectClass} w-16`}
+            variant="toolbar"
+            restoreFocusOnSelect={false}
+            disabled={disabled}
             value={state.size}
-            onChange={(e) => {
-              if (e.target.value) chain().setFontSize(e.target.value).run();
+            options={([
+              { value: "", label: "Auto" },
+              ...SIZES.map((s) => ({ value: `${s}pt`, label: String(s) })),
+              ...(state.size && !SIZES.some((s) => `${s}pt` === state.size)
+                ? [{ value: state.size, label: state.size }]
+                : []),
+            ]) satisfies SelectOption[]}
+            onValueChange={(val) => {
+              if (val) chain().setFontSize(val).run();
               else chain().unsetFontSize().run();
             }}
-          >
-            <option value="">Auto</option>
-            {SIZES.map((s) => (
-              <option key={s} value={`${s}pt`}>
-                {s}
-              </option>
-            ))}
-            {state.size && !SIZES.some((s) => `${s}pt` === state.size) && (
-              <option value={state.size}>{state.size}</option>
-            )}
-          </select>
+            className="w-20"
+          />
           <Divider />
           <MarkButton type="bold" />
           <MarkButton type="italic" />
@@ -324,17 +323,20 @@ export function EditorToolbar({
           </TextButton>
         </fieldset>
         {mode && (
-          <select
-            aria-label="Editing mode"
+          <Select
+            ariaLabel="Editing mode"
             title="Editing mode"
-            className={`${selectClass} ml-auto w-32 font-medium`}
+            variant="toolbar"
+            restoreFocusOnSelect={false}
             value={mode}
-            onChange={(e) => onModeChange(e.target.value as EditMode)}
-          >
-            <option value="editing">Editing</option>
-            <option value="suggesting">Suggesting</option>
-            <option value="viewing">Viewing</option>
-          </select>
+            onValueChange={onModeChange}
+            options={[
+              { value: "editing", label: "Editing" },
+              { value: "suggesting", label: "Suggesting" },
+              { value: "viewing", label: "Viewing" },
+            ]}
+            className="ml-auto w-32 font-medium"
+          />
         )}
       </div>
       {state.inTable && !disabled && <TableBar editor={editor} />}
