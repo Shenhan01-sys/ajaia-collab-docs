@@ -138,10 +138,14 @@ export async function restoreVersion(
   // Preserve the current state before overwriting it.
   await recordVersion(user, documentId, current.title, current.content);
 
-  return updateDocument(
+  const restored = await updateDocument(
     user,
     documentId,
     { title: target.title, content: target.content },
     { forceNewVersion: true },
   );
+  // The shared co-editing state still holds the old text: drop it, clients restart from the restored HTML.
+  const { resetCollab } = await import("./collab");
+  await resetCollab(documentId);
+  return restored;
 }

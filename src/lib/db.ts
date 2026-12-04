@@ -93,6 +93,24 @@ const SCHEMA = [
      role TEXT NOT NULL CHECK (role IN ('editor','viewer')),
      updated_at TEXT NOT NULL
    )`,
+  // Real-time co-editing over HTTP polling: Yjs updates in order (seq), and the
+  // cursors/names of the people who have the document open. client_id is TEXT
+  // because Yjs ids are unsigned 32-bit numbers, which do not fit a Postgres INTEGER.
+  `CREATE TABLE IF NOT EXISTS yjs_updates (
+     document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+     seq INTEGER NOT NULL,
+     update_b64 TEXT NOT NULL,
+     created_at TEXT NOT NULL,
+     PRIMARY KEY (document_id, seq)
+   )`,
+  `CREATE TABLE IF NOT EXISTS awareness (
+     document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+     client_id TEXT NOT NULL,
+     user_id TEXT NOT NULL REFERENCES users(id),
+     state_b64 TEXT NOT NULL,
+     updated_at TEXT NOT NULL,
+     PRIMARY KEY (document_id, client_id)
+   )`,
   `CREATE TABLE IF NOT EXISTS presence (
      document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
      user_id TEXT NOT NULL REFERENCES users(id),
