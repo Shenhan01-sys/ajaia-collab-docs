@@ -25,11 +25,8 @@ export interface Saver {
   queue(patch: Patch): void;
   /** Save now. Resolves once nothing is left to send, or a save stops. */
   flush(): Promise<void>;
-  /**
-   * After a conflict: replace the server text with ours. The title is only
-   * overwritten if this user has an unsaved rename.
-   */
-  overwrite(content: string): Promise<void>;
+  /** After a conflict: replace the server text and title with ours. */
+  overwrite(mine: Required<Patch>): Promise<void>;
   /** Title of the last server version we saw. */
   serverTitle(): string;
   /** updatedAt of the last server version we saw. */
@@ -146,11 +143,11 @@ export function createSaver(
       schedule(DEBOUNCE_MS);
     },
     flush,
-    overwrite(content) {
+    overwrite(mine) {
       conflicted = false;
       failures = 0;
       base = null;
-      pending = { ...pending, content };
+      pending = { ...pending, ...mine };
       return flush();
     },
     serverTitle: () => known.title,

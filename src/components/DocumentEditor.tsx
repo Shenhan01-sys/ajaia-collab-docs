@@ -4,7 +4,12 @@ import { EditorContent, useEditor, useEditorState, type Editor } from "@tiptap/r
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { MAX_TITLE_LENGTH, type DocumentDetail, type User } from "@/lib/types";
+import {
+  MAX_TITLE_LENGTH,
+  type DocumentDetail,
+  type User,
+  type VersionSummary,
+} from "@/lib/types";
 import { ApiRequestError, api, errorMessage } from "./api";
 import { createSaver, registerSaver, type SaveState } from "./autosave";
 import { COMMENT_ANCHOR_EVENT, CommentAnchors } from "./comments/CommentAnchors";
@@ -98,6 +103,8 @@ function DocumentSkeleton() {
 }
 
 type Panel = "comments" | "history" | "outline" | null;
+
+const LEAVE_QUESTION = "You have unsaved changes. Leave anyway?";
 
 const PAGE_WIDTH = 816;
 const DEFAULT_MARGINS: Margins = { left: 96, right: 96 };
@@ -206,18 +213,76 @@ function Workspace({
   useEffect(() => {
     const unregister = registerSaver(saver);
     const onPageHide = () => saver.flushOnExit();
+    // Closing or reloading the page: warn while anything is still unsaved.
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
-      if (saver.atRisk()) e.preventDefault();
+      if (!saver.idle()) e.preventDefault();
+    };
+    // In-app navigation saves what is pending, so only ask when that cannot work
+    // (conflict, refused or failing save).
+    const stay = () => saver.atRisk() && !window.confirm(LEAVE_QUESTION);
+    const onClick = (e: MouseEvent) => {
+      if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      const link = (e.target as Element).closest?.("a[href]") as HTMLAnchorElement | null;
+      // Downloads, new tabs and links inside the text do not leave this page.
+      if (!link || link.hasAttribute("download") || (link.target && link.target !== "_self")) return;
+      if (link.origin !== window.location.origin || link.closest(".ProseMirror")) return;
+      if (stay()) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    };
+    // Back and Forward: popstate arrives after the router has already left, so
+    // cancel the traversal itself. Browsers without the Navigation API skip this.
+    const navigation = (window as Window & { navigation?: EventTarget }).navigation;
+    const onNavigate = (e: Event) => {
+      const { navigationType } = e as Event & { navigationType?: string };
+      if (navigationType === "traverse" && e.cancelable && stay()) e.preventDefault();
     };
     window.addEventListener("pagehide", onPageHide);
     window.addEventListener("beforeunload", onBeforeUnload);
+    window.addEventListener("click", onClick, true);
+    navigation?.addEventListener("navigate", onNavigate);
     return () => {
       window.removeEventListener("pagehide", onPageHide);
       window.removeEventListener("beforeunload", onBeforeUnload);
+      window.removeEventListener("click", onClick, true);
+      navigation?.removeEventListener("navigate", onNavigate);
       unregister();
       void saver.flush(); // in-app navigation: save what is still pending
     };
   }, [saver]);
+
+  // Who saved the version we collided with, shown in the conflict banner.
+  const [theirChange, setTheirChange] = useState<string | null>(null);
+  const conflicted = saveState.kind === "conflict";
+  useEffect(() => {
+    if (!conflicted) return;
+    let cancelled = false;
+    const url = `/api/documents/${doc.id}`;
+    Promise.all([
+      api<DocumentDetail>(url),
+      api<VersionSummary[]>(`${url}/versions`).catch(() => [] as VersionSummary[]),
+    ])
+      .then(([latest, versions]) => {
+        if (cancelled) return;
+        const author = versions[0]?.author;
+        const who = !author
+          ? "someone"
+          : author.id === currentUser.id
+            ? "you, in another window"
+            : author.name;
+        const when = new Date(latest.updatedAt).toLocaleString("en-US", {
+          dateStyle: "medium",
+          timeStyle: "short",
+        });
+        setTheirChange(`Last change by ${who}, ${when}.`);
+      })
+      .catch(() => {}); // the banner works without this line
+    return () => {
+      cancelled = true;
+      setTheirChange(null);
+    };
+  }, [conflicted, doc.id, currentUser.id]);
 
   // Clicking a highlighted quote opens the comments tab.
   useEffect(() => {
@@ -257,17 +322,11 @@ function Workspace({
 
   async function keepMine() {
     if (!editor) return;
-    await saver.overwrite(editor.getHTML());
-    if (saver.atRisk()) return; // not saved yet; the indicator says why
-    // Show a rename the other person made in the meantime.
-    setTitle(saver.serverTitle());
-    setCommittedTitle(saver.serverTitle());
+    await saver.overwrite({ title: committedTitle, content: editor.getHTML() });
   }
 
-  /** Leaving during a conflict drops the local text, so ask first. */
-  const mayLeave = () =>
-    saveState.kind !== "conflict" ||
-    window.confirm("Your changes are not saved. Leave and discard them?");
+  /** For actions that navigate without a link, such as File > New document. */
+  const mayLeave = () => !saver.atRisk() || window.confirm(LEAVE_QUESTION);
 
   function downloadMarkdown() {
     // Save pending text first so the file matches what is on screen.
@@ -311,9 +370,6 @@ function Workspace({
             aria-label="All documents"
             title="All documents"
             className="rounded-full px-2 py-1 text-lg text-blue-700 hover:bg-zinc-100"
-            onClick={(e) => {
-              if (!mayLeave()) e.preventDefault();
-            }}
           >
             ←
           </Link>
@@ -417,8 +473,9 @@ function Workspace({
             <strong className="block">
               Someone else edited this document while you were typing.
             </strong>
+            {theirChange && <span className="block">{theirChange}</span>}
             Autosave is paused. Reload latest drops your unsaved changes. Keep my version
-            replaces their text with the text you see here.
+            replaces their text and title with what you see here.
           </p>
           <button type="button" className={button.primary} onClick={reloadLatest}>
             Reload latest
