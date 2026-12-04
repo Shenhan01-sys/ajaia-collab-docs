@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import type { Editor } from "@tiptap/react";
+import type { Transaction } from "@tiptap/pm/state";
 
 type Heading = { pos: number; level: number; text: string };
 
@@ -16,8 +17,9 @@ export default function OutlinePanel({ editor }: { editor: Editor | null }) {
       setHeadings(next);
     };
     update();
-    editor.on("update", update);
-    return () => { editor.off("update", update); };
+    const onTransaction = ({ transaction }: { transaction: Transaction }) => { if (transaction.docChanged) update(); };
+    editor.on("transaction", onTransaction);
+    return () => { editor.off("transaction", onTransaction); };
   }, [editor]);
 
   return <section className="p-4" aria-label="Document outline">
