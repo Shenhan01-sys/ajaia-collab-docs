@@ -7,11 +7,14 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { MAX_TITLE_LENGTH, type DocumentDetail, type User } from "@/lib/types";
 import { ApiRequestError, api, errorMessage } from "./api";
 import { createSaver, registerSaver, type SaveState } from "./autosave";
+import { COMMENT_ANCHOR_EVENT, CommentAnchors } from "./comments/CommentAnchors";
 import CommentsPanel from "./comments/CommentsPanel";
+import { FindReplace, FindReplaceBar } from "./editor-addons/find-replace";
 import { EditorMenus } from "./editor/EditorMenus";
 import { EditorToolbar } from "./editor/EditorToolbar";
 import { editorExtensions } from "./editor/extensions";
 import HistoryPanel from "./history/HistoryPanel";
+import OutlinePanel from "./outline/OutlinePanel";
 import PresenceAvatars from "./presence/PresenceAvatars";
 import { usePresence } from "./presence/usePresence";
 import { ShareDialog } from "./ShareDialog";
@@ -79,7 +82,7 @@ export function DocumentEditor({ id, currentUser }: { id: string; currentUser: U
   );
 }
 
-type Panel = "comments" | "history" | null;
+type Panel = "comments" | "history" | "outline" | null;
 
 function Workspace({
   doc,
@@ -106,12 +109,13 @@ function Workspace({
   const exportUrl = `/api/documents/${doc.id}/export`;
 
   const editor = useEditor({
-    extensions: editorExtensions({ canEdit }),
+    // Search and comment highlights are decorations; the saved HTML is unaffected.
+    extensions: [...editorExtensions({ canEdit }), FindReplace, CommentAnchors],
     content: doc.content,
     editable: canEdit,
     immediatelyRender: false,
     editorProps: {
-      attributes: { "aria-label": "Document content", role: "textbox" },
+      attributes: { "aria-label": "Document content", role: "textbox", spellcheck: "true" },
     },
     onUpdate: ({ editor: e }) => {
       if (canEdit) saver.queue({ content: e.getHTML() });
@@ -177,6 +181,13 @@ function Workspace({
       void saver.flush(); // in-app navigation: save what is still pending
     };
   }, [saver]);
+
+  // Clicking a highlighted quote opens the comments tab.
+  useEffect(() => {
+    const showComments = () => setPanel("comments");
+    document.addEventListener(COMMENT_ANCHOR_EVENT, showComments);
+    return () => document.removeEventListener(COMMENT_ANCHOR_EVENT, showComments);
+  }, []);
 
   const getSelectedText = useCallback(() => {
     if (!editor) return "";
@@ -402,48 +413,58 @@ function Workspace({
             )}
           </div>
         </div>
-        {panel && (
-          <aside
-            aria-label="Document panel"
-            className="print-hide absolute inset-y-0 right-0 z-20 flex w-80 max-w-full flex-col border-l border-zinc-200 bg-white shadow-lg lg:static lg:shadow-none"
-          >
-            <div role="tablist" className="flex border-b border-zinc-200 text-sm">
-              <PanelTab label="Comments" active={panel === "comments"} onClick={() => togglePanel("comments")} />
-              {canEdit && (
-                <PanelTab label="History" active={panel === "history"} onClick={() => togglePanel("history")} />
-              )}
-              <button
-                type="button"
-                aria-label="Close panel"
-                className="ml-auto px-3 text-lg text-zinc-500 hover:bg-zinc-100"
-                onClick={() => setPanel(null)}
-              >
-                ×
-              </button>
+        {/* Kept mounted while closed so quoted comments stay highlighted in the text. */}
+        <aside
+          aria-label="Document panel"
+          className={`print-hide absolute inset-y-0 right-0 z-20 w-80 max-w-full flex-col border-l border-zinc-200 bg-white shadow-lg lg:static lg:shadow-none ${
+            panel ? "flex" : "hidden"
+          }`}
+        >
+          <div role="tablist" className="flex border-b border-zinc-200 text-sm">
+            <PanelTab label="Comments" active={panel === "comments"} onClick={() => togglePanel("comments")} />
+            {canEdit && (
+              <PanelTab label="History" active={panel === "history"} onClick={() => togglePanel("history")} />
+            )}
+            <PanelTab label="Outline" active={panel === "outline"} onClick={() => togglePanel("outline")} />
+            <button
+              type="button"
+              aria-label="Close panel"
+              className="ml-auto px-3 text-lg text-zinc-500 hover:bg-zinc-100"
+              onClick={() => setPanel(null)}
+            >
+              ×
+            </button>
+          </div>
+          <div className="min-h-0 flex-1 overflow-auto">
+            <div className={panel === "comments" ? "h-full" : "hidden"}>
+              <CommentsPanel
+                documentId={doc.id}
+                currentUser={currentUser}
+                role={doc.role}
+                getSelectedText={getSelectedText}
+                editor={editor}
+              />
             </div>
-            <div className="min-h-0 flex-1 overflow-auto">
-              {panel === "comments" && (
-                <CommentsPanel
-                  documentId={doc.id}
-                  currentUser={currentUser}
-                  role={doc.role}
-                  getSelectedText={getSelectedText}
-                />
-              )}
-              {panel === "history" && canEdit && (
-                <HistoryPanel
-                  documentId={doc.id}
-                  role={doc.role}
-                  onRestored={(restored) => {
-                    saver.discard();
-                    showServerCopy(restored);
-                  }}
-                />
-              )}
-            </div>
-          </aside>
-        )}
+            {panel === "history" && canEdit && (
+              <HistoryPanel
+                documentId={doc.id}
+                role={doc.role}
+                onRestored={(restored) => {
+                  saver.discard();
+                  showServerCopy(restored);
+                }}
+              />
+            )}
+            {panel === "outline" && <OutlinePanel editor={editor} />}
+          </div>
+        </aside>
       </div>
+
+      {editor && (
+        <div className="print-hide">
+          <FindReplaceBar editor={editor} canEdit={canEdit} />
+        </div>
+      )}
 
       {editor && <StatusBar editor={editor} />}
 

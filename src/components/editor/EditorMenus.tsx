@@ -5,6 +5,7 @@
 import type { Editor } from "@tiptap/react";
 import { useEffect, useState } from "react";
 import type { Role } from "@/lib/types";
+import { openFindReplace } from "../editor-addons/find-replace";
 import { Modal } from "../ui";
 import { MenuBar, type Menu, type MenuItem } from "./MenuBar";
 
@@ -38,6 +39,8 @@ const SHORTCUTS: [string, string][] = [
   ["Next or previous table cell", "Tab / Shift + Tab"],
   ["Undo / Redo", "Ctrl/⌘ + Z / Ctrl/⌘ + Shift + Z"],
   ["Select all", "Ctrl/⌘ + A"],
+  ["Find", "Ctrl/⌘ + F"],
+  ["Find and replace", "Ctrl + H"],
   ["Print or save as PDF", "Ctrl/⌘ + P"],
   ["Show this list", "Ctrl/⌘ + /"],
 ];
@@ -111,6 +114,9 @@ export function EditorMenus(props: EditorMenusProps) {
         },
         "separator",
         { label: "Select all", shortcut: "Ctrl/⌘ A", onSelect: () => chain().selectAll().run() },
+        "separator",
+        { label: "Find", shortcut: "Ctrl/⌘ F", onSelect: () => openFindReplace(false) },
+        edit("Find and replace", () => openFindReplace(true), "Ctrl H"),
       ],
     },
     {
