@@ -94,6 +94,7 @@ function CollabWorkspace(props: { doc: DocumentDetail; currentUser: User; onRelo
     canEdit: doc.role !== "viewer",
     user: currentUser,
     enabled: isRealtimeEnabled(),
+    onReset: props.onReload,
   });
   if (!collab.ready) return <DocumentSkeleton />;
   return <Workspace {...props} collab={collab} />;
@@ -129,14 +130,14 @@ type Panel = "comments" | "history" | "outline" | null;
 const LEAVE_QUESTION = "You have unsaved changes. Leave anyway?";
 
 const PAGE_WIDTH = 816;
-const DEFAULT_MARGINS: Margins = { left: 96, right: 96 };
 
-/** Ruler margins as a share of the page, so they scale with a narrow window. */
-function pageMargins({ left, right }: Margins): React.CSSProperties | undefined {
-  if (left === DEFAULT_MARGINS.left && right === DEFAULT_MARGINS.right) return undefined;
+/** Ruler margins as CSS variables for both screen (%) and print (px, 96px = 1in). */
+function pageMargins({ left, right }: Margins): React.CSSProperties {
   return {
     "--margin-left": `${(left / PAGE_WIDTH) * 100}%`,
     "--margin-right": `${(right / PAGE_WIDTH) * 100}%`,
+    "--print-margin-left": `${left}px`,
+    "--print-margin-right": `${right}px`,
   } as React.CSSProperties;
 }
 
@@ -160,7 +161,10 @@ function Workspace({
   const [generalAccess, setGeneralAccess] = useState(doc.generalAccess);
   const [sharing, setSharing] = useState(false);
   const [panel, setPanel] = useState<Panel>(null);
-  const [margins, setMargins] = useState(DEFAULT_MARGINS);
+  const [margins, setMargins] = useState<Margins>({
+    left: doc.pageSettings.marginLeft,
+    right: doc.pageSettings.marginRight,
+  });
   const [zoom, setZoom] = useZoom();
 
   // The browser tab carries the document's name.
@@ -219,6 +223,10 @@ function Workspace({
       saver.adopt(next);
       setTitle(next.title);
       setCommittedTitle(next.title);
+      setMargins({
+        left: next.pageSettings.marginLeft,
+        right: next.pageSettings.marginRight,
+      });
       // A shared document must never be overwritten from the stored copy.
       if (!collab.active && next.content !== editor.getHTML()) {
         const { from, to } = editor.state.selection;
@@ -581,9 +589,16 @@ function Workspace({
             style={{ "--zoom": zoom / 100 } as React.CSSProperties}
           >
             {canEdit && (
-              // Margins are a view setting kept in this browser, not part of the document.
               <div className="print-hide mb-2 hidden sm:block">
-                <Ruler documentId={doc.id} onChange={setMargins} />
+                <Ruler
+                  value={margins}
+                  onChange={(next) => {
+                    setMargins(next);
+                    saver.queue({
+                      pageSettings: { marginLeft: next.left, marginRight: next.right },
+                    });
+                  }}
+                />
               </div>
             )}
             <div className="doc-page" style={pageMargins(margins)}>
@@ -636,7 +651,8 @@ function Workspace({
                 role={doc.role}
                 onRestored={(restored) => {
                   saver.discard();
-                  showServerCopy(restored);
+                  if (collab.active) onReload();
+                  else showServerCopy(restored);
                 }}
               />
             )}

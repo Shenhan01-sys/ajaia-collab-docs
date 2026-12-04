@@ -10,14 +10,16 @@ import {
   NotFoundError,
 } from "./http";
 import { canEdit, canManage, canRead, resolveRole } from "./permissions";
-import { stripDangerousHtml } from "./sanitize";
+import { findInvalidInlineImageError, stripDangerousHtml } from "./sanitize";
 import {
+  DEFAULT_PAGE_SETTINGS,
   MAX_CONTENT_BYTES,
   MAX_TITLE_LENGTH,
   type DocumentDetail,
   type DocumentListResponse,
   type DocumentSummary,
   type GeneralAccess,
+  type PageSettings,
   type Role,
   type ShareEntry,
   type ShareRole,
@@ -44,7 +46,28 @@ export const contentSchema = z
     (s) => Buffer.byteLength(s, "utf8") <= MAX_CONTENT_BYTES,
     `Content is too large (max ${MAX_CONTENT_BYTES / 1000} KB)`,
   )
+  .superRefine((s, ctx) => {
+    const err = findInvalidInlineImageError(s);
+    if (err) ctx.addIssue({ code: "custom", message: err });
+  })
   .transform(stripDangerousHtml);
+
+export const pageSettingsPatchSchema = z
+  .object({
+    marginLeft: z.number().int().min(0).max(624).optional(),
+    marginRight: z.number().int().min(0).max(624).optional(),
+    marginTop: z.number().int().min(0).max(288).optional(),
+    marginBottom: z.number().int().min(0).max(288).optional(),
+    paperSize: z.enum(["letter", "a4", "legal"]).optional(),
+    orientation: z.enum(["portrait", "landscape"]).optional(),
+  })
+  .refine(
+    (v) =>
+      v.marginLeft === undefined ||
+      v.marginRight === undefined ||
+      v.marginLeft + v.marginRight <= 624,
+    { message: "Margins leave too little room for text" },
+  );
 
 export const shareRoleSchema = z.enum(["editor", "viewer"], {
   error: 'Role must be "editor" or "viewer"',
@@ -59,19 +82,21 @@ export const emailSchema = z
 export const createDocumentSchema = z.object({
   title: titleSchema.optional(),
   content: contentSchema.optional(),
+  pageSettings: pageSettingsPatchSchema.optional(),
 });
 
 export const updateDocumentSchema = z
   .object({
     title: titleSchema.optional(),
     content: contentSchema.optional(),
+    pageSettings: pageSettingsPatchSchema.optional(),
     // Optimistic concurrency: the updatedAt the client last saw. When it no
     // longer matches, the save is refused with 409 instead of silently
     // overwriting someone else's edit.
     baseUpdatedAt: z.string().max(40).optional(),
   })
-  .refine((v) => v.title !== undefined || v.content !== undefined, {
-    message: "Provide a title or content to update",
+  .refine((v) => v.title !== undefined || v.content !== undefined || v.pageSettings !== undefined, {
+    message: "Provide a title, content, or page settings to update",
   });
 
 export const generalAccessSchema = z.object({
@@ -219,6 +244,29 @@ function viaLink(row: Row, role: Role): boolean {
   return row.share_role == null || (str(row.link_role) === "editor" && str(row.share_role) !== "editor");
 }
 
+function parsePageSettings(raw: unknown): PageSettings {
+  if (typeof raw !== "string" || !raw.trim()) return { ...DEFAULT_PAGE_SETTINGS };
+  try {
+    const parsed = JSON.parse(raw) as Partial<PageSettings>;
+    const marginLeft =
+      typeof parsed.marginLeft === "number" && Number.isFinite(parsed.marginLeft) && parsed.marginLeft >= 0
+        ? Math.round(parsed.marginLeft)
+        : DEFAULT_PAGE_SETTINGS.marginLeft;
+    const marginRight =
+      typeof parsed.marginRight === "number" && Number.isFinite(parsed.marginRight) && parsed.marginRight >= 0
+        ? Math.round(parsed.marginRight)
+        : DEFAULT_PAGE_SETTINGS.marginRight;
+    if (marginLeft + marginRight > 624) return { ...DEFAULT_PAGE_SETTINGS };
+    return {
+      ...parsed,
+      marginLeft,
+      marginRight,
+    };
+  } catch {
+    return { ...DEFAULT_PAGE_SETTINGS };
+  }
+}
+
 async function detail(row: Row, role: Role): Promise<DocumentDetail> {
   return {
     ...summaryFrom(row, role),
@@ -227,6 +275,7 @@ async function detail(row: Row, role: Role): Promise<DocumentDetail> {
     shares: canManage(role) ? await loadShares(str(row.id)) : [],
     generalAccess: row.link_role == null ? "restricted" : (str(row.link_role) as GeneralAccess),
     viaLink: viaLink(row, role),
+    pageSettings: parsePageSettings(row.page_settings),
   };
 }
 
@@ -320,17 +369,32 @@ async function rememberLinkVisit(user: User, id: string): Promise<void> {
 
 export async function createDocument(
   owner: User,
-  input: { title?: string; content?: string },
+  input: { title?: string; content?: string; pageSettings?: Partial<PageSettings> },
 ): Promise<DocumentDetail> {
   const parsed = createDocumentSchema.safeParse(input);
   if (!parsed.success) throw new BadRequestError(parsed.error.issues[0].message);
+  const initialSettings: PageSettings = {
+    ...DEFAULT_PAGE_SETTINGS,
+    ...parsed.data.pageSettings,
+  };
+  if (initialSettings.marginLeft + initialSettings.marginRight > 624) {
+    throw new BadRequestError("Margins leave too little room for text");
+  }
   const db = await getDb();
   const id = newId();
   const now = nowIso();
   await db.execute({
-    sql: `INSERT INTO documents (id, owner_id, title, content, created_at, updated_at)
-          VALUES (?, ?, ?, ?, ?, ?)`,
-    args: [id, owner.id, parsed.data.title ?? DEFAULT_TITLE, parsed.data.content ?? "", now, now],
+    sql: `INSERT INTO documents (id, owner_id, title, content, page_settings, created_at, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    args: [
+      id,
+      owner.id,
+      parsed.data.title ?? DEFAULT_TITLE,
+      parsed.data.content ?? "",
+      JSON.stringify(initialSettings),
+      now,
+      now,
+    ],
   });
   const created = await getDocument(owner, id);
   if (!created) throw new HttpError(500, "Could not create the document");
@@ -346,13 +410,17 @@ export async function createDocument(
 export async function copyDocument(user: User, id: string): Promise<DocumentDetail> {
   const { row } = await loadReadable(user, id);
   const title = `Copy of ${str(row.title)}`.slice(0, MAX_TITLE_LENGTH);
-  return createDocument(user, { title, content: str(row.content) });
+  return createDocument(user, {
+    title,
+    content: str(row.content),
+    pageSettings: parsePageSettings(row.page_settings),
+  });
 }
 
 export async function updateDocument(
   user: User,
   id: string,
-  patch: { title?: string; content?: string; baseUpdatedAt?: string },
+  patch: { title?: string; content?: string; pageSettings?: Partial<PageSettings>; baseUpdatedAt?: string },
   options?: { forceNewVersion?: boolean },
 ): Promise<DocumentDetail> {
   const parsed = updateDocumentSchema.safeParse(patch);
@@ -362,17 +430,30 @@ export async function updateDocument(
 
   const title = parsed.data.title ?? str(row.title);
   const content = parsed.data.content ?? str(row.content);
+  const currentSettings = parsePageSettings(row.page_settings);
+  const nextSettings: PageSettings = parsed.data.pageSettings
+    ? { ...currentSettings, ...parsed.data.pageSettings }
+    : currentSettings;
+  if (nextSettings.marginLeft + nextSettings.marginRight > 624) {
+    throw new BadRequestError("Margins leave too little room for text");
+  }
+  const pageSettingsJson = parsed.data.pageSettings
+    ? JSON.stringify(nextSettings)
+    : typeof row.page_settings === "string"
+      ? row.page_settings
+      : JSON.stringify(nextSettings);
+
   const base = parsed.data.baseUpdatedAt;
   const db = await getDb();
   const res = await db.execute(
     base
       ? {
-          sql: "UPDATE documents SET title = ?, content = ?, updated_at = ? WHERE id = ? AND updated_at = ?",
-          args: [title, content, nowIso(), id, base],
+          sql: "UPDATE documents SET title = ?, content = ?, page_settings = ?, updated_at = ? WHERE id = ? AND updated_at = ?",
+          args: [title, content, pageSettingsJson, nowIso(), id, base],
         }
       : {
-          sql: "UPDATE documents SET title = ?, content = ?, updated_at = ? WHERE id = ?",
-          args: [title, content, nowIso(), id],
+          sql: "UPDATE documents SET title = ?, content = ?, page_settings = ?, updated_at = ? WHERE id = ?",
+          args: [title, content, pageSettingsJson, nowIso(), id],
         },
   );
   if (base && res.rowsAffected === 0) {

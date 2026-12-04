@@ -36,6 +36,7 @@ export interface DocumentDetail extends DocumentSummary {
   generalAccess: GeneralAccess; // always filled; only the owner can change it
   /** True when the caller's role comes from (or was raised by) the link, not from an explicit share. */
   viaLink: boolean;
+  pageSettings: PageSettings;
 }
 
 export interface ShareEntry {
@@ -99,10 +100,17 @@ export const MAX_CONTENT_BYTES = 4_000_000;
 /** Inline images (data:image/png|jpeg|gif|webp) are capped per image. */
 export const MAX_IMAGE_BYTES = 1024 * 1024;
 
-/** Page margins in CSS pixels, saved per document (ruler). */
+export type PaperSize = "letter" | "a4" | "legal";
+export type PageOrientation = "portrait" | "landscape";
+
+/** Page layout settings saved as JSON on each document (ruler + page setup). */
 export interface PageSettings {
   marginLeft: number;
   marginRight: number;
+  marginTop?: number;
+  marginBottom?: number;
+  paperSize?: PaperSize;
+  orientation?: PageOrientation;
 }
 export const DEFAULT_PAGE_SETTINGS: PageSettings = { marginLeft: 96, marginRight: 96 };
 export const MAX_UPLOAD_BYTES = 2 * 1024 * 1024; // 2 MB

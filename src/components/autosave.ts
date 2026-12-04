@@ -3,7 +3,7 @@
 // save names the version it was based on so someone else's edit is never
 // silently overwritten, retry with backoff on network/server errors, and a
 // last-chance flush when the page is closed.
-import type { DocumentDetail } from "@/lib/types";
+import type { DocumentDetail, PageSettings } from "@/lib/types";
 import { ApiRequestError, api, errorMessage } from "./api";
 
 export type SaveState =
@@ -14,7 +14,7 @@ export type SaveState =
   | { kind: "conflict" } // someone else saved first; the user has to choose
   | { kind: "failed"; message: string }; // retrying would not help
 
-export type Patch = { title?: string; content?: string };
+export type Patch = { title?: string; content?: string; pageSettings?: PageSettings };
 
 const DEBOUNCE_MS = 800;
 // With real-time co-editing the text is already shared; this only stores a copy.
@@ -23,12 +23,14 @@ const MAX_RETRY_MS = 15_000;
 // Browsers reject keepalive request bodies above 64 KB.
 const KEEPALIVE_LIMIT = 60_000;
 
+export type OverwritePatch = { title: string; content: string; pageSettings?: PageSettings };
+
 export interface Saver {
   queue(patch: Patch): void;
   /** Save now. Resolves once nothing is left to send, or a save stops. */
   flush(): Promise<void>;
   /** After a conflict: replace the server text and title with ours. */
-  overwrite(mine: Required<Patch>): Promise<void>;
+  overwrite(mine: OverwritePatch): Promise<void>;
   /** Title of the last server version we saw. */
   serverTitle(): string;
   /** updatedAt of the last server version we saw. */
@@ -46,7 +48,7 @@ export interface Saver {
 }
 
 export function createSaver(
-  doc: Pick<DocumentDetail, "id" | "title" | "content" | "updatedAt">,
+  doc: Pick<DocumentDetail, "id" | "title" | "content" | "updatedAt" | "pageSettings">,
   onState: (state: SaveState) => void,
   /** Co-editing: store snapshots without naming a base version, so no conflicts. */
   { snapshot = false }: { snapshot?: boolean } = {},
@@ -59,7 +61,7 @@ export function createSaver(
   let conflicted = false;
   // The last server version we know about. A null base means "overwrite".
   let base: string | null = snapshot ? null : doc.updatedAt;
-  let known = { title: doc.title, content: doc.content };
+  let known = { title: doc.title, content: doc.content, pageSettings: doc.pageSettings };
   let seenAt = doc.updatedAt;
 
   const url = `/api/documents/${encodeURIComponent(doc.id)}`;
@@ -75,7 +77,7 @@ export function createSaver(
   function accept(saved: DocumentDetail) {
     base = snapshot ? null : saved.updatedAt;
     seenAt = saved.updatedAt;
-    known = { title: saved.title, content: saved.content };
+    known = { title: saved.title, content: saved.content, pageSettings: saved.pageSettings };
   }
 
   async function patchServer(patch: Patch): Promise<void> {
@@ -93,7 +95,15 @@ export function createSaver(
       // to write, e.g. an earlier attempt succeeded but its reply was lost.
       const current = await api<DocumentDetail>(url);
       const wanted = { ...known, ...patch };
-      if (current.title !== wanted.title || current.content !== wanted.content) throw e;
+      if (
+        current.title !== wanted.title ||
+        current.content !== wanted.content ||
+        (patch.pageSettings &&
+          (current.pageSettings.marginLeft !== wanted.pageSettings.marginLeft ||
+            current.pageSettings.marginRight !== wanted.pageSettings.marginRight))
+      ) {
+        throw e;
+      }
       accept(current);
     }
   }

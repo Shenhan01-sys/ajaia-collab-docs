@@ -41,6 +41,7 @@ const SCHEMA = [
      owner_id TEXT NOT NULL REFERENCES users(id),
      title TEXT NOT NULL,
      content TEXT NOT NULL DEFAULT '',
+     page_settings TEXT,
      created_at TEXT NOT NULL,
      updated_at TEXT NOT NULL
    )`,
@@ -222,6 +223,14 @@ function makeDb(): Promise<Db> {
 async function init(d: Db): Promise<void> {
   if (d.dialect === "sqlite") await d.execute("PRAGMA foreign_keys = ON").catch(() => {});
   for (const s of SCHEMA) await d.execute(s);
+  if (d.dialect === "postgres") {
+    await d.execute("ALTER TABLE documents ADD COLUMN IF NOT EXISTS page_settings TEXT");
+  } else {
+    const cols = await d.execute("PRAGMA table_info(documents)");
+    if (!cols.rows.some((r) => r.name === "page_settings")) {
+      await d.execute("ALTER TABLE documents ADD COLUMN page_settings TEXT");
+    }
+  }
   await d.batch(
     SEED_USERS.map((u) => ({
       sql: "INSERT INTO users (id, email, name) VALUES (?, ?, ?) ON CONFLICT (id) DO NOTHING",

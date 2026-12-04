@@ -327,7 +327,7 @@ body {
 
   @page {
     size: letter;
-    margin: 1in;
+    margin: 1in 0;
   }
 
   html,
@@ -355,8 +355,8 @@ body {
   }
 
   .doc-page[style] .ProseMirror {
-    padding-left: 0;
-    padding-right: 0;
+    padding-left: var(--print-margin-left, 1in);
+    padding-right: var(--print-margin-right, 1in);
   }
 
   .doc-page {
@@ -366,7 +366,7 @@ body {
 
   .ProseMirror {
     min-height: 0;
-    padding: 0;
+    padding: 0 var(--print-margin-right, 1in) 0 var(--print-margin-left, 1in);
     print-color-adjust: exact;
     -webkit-print-color-adjust: exact;
   }

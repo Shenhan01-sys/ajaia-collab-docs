@@ -6,6 +6,7 @@ import type { Editor } from "@tiptap/react";
 import { useEffect, useState } from "react";
 import type { Role } from "@/lib/types";
 import { openFindReplace } from "../editor-addons/find-replace";
+import { openImageDialog } from "../editor-addons/image/InsertImageButton";
 import { LINE_HEIGHTS } from "../editor-addons/line-height";
 import { Modal, button } from "../ui";
 import { MenuBar, type Menu, type MenuItem } from "./MenuBar";
@@ -154,14 +155,8 @@ export function EditorMenus(props: EditorMenusProps) {
           disabled: readOnly || editor.isActive("table"),
           onSelect: () => openFromToolbar("Insert table"),
         },
-        edit("Image", () =>
-          // The URL dialog belongs to the toolbar button.
-          setTimeout(() => {
-            Array.from(document.querySelectorAll<HTMLButtonElement>('[role="toolbar"] button'))
-              .find((button) => button.textContent === "Insert image")
-              ?.click();
-          }, 0),
-        ),
+        edit("Image: Upload from computer", () => openImageDialog("upload")),
+        edit("Image: By URL", () => openImageDialog("url")),
         edit("Checklist", () => chain().toggleTaskList().run()),
         edit("Horizontal line", () => chain().setHorizontalRule().run()),
         edit("Page break", () => chain().insertPageBreak().run()),

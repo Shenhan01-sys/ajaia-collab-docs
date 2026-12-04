@@ -37,7 +37,7 @@ export function editorExtensions({
     TaskList,
     TaskItem.configure({ nested: true }),
     TableKit,
-    Image,
+    Image.configure({ allowBase64: true }),
     LineHeight,
     Indent,
     // A character is raised or lowered, never both.

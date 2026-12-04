@@ -15,6 +15,8 @@
 // normalised); srcdoc; style attributes that call expression() or javascript:.
 // Attributes such as data-type and data-checked are left alone.
 
+import { MAX_IMAGE_BYTES } from "./types";
+
 const BLOCK_TAGS = "script|style|iframe|frame|frameset|object|applet|noscript";
 const ALL_TAGS = `${BLOCK_TAGS}|embed|link|meta|base`;
 
@@ -78,12 +80,57 @@ function hasScriptCss(css: string): boolean {
   return flat.includes("expression(") || flat.includes("javascript:");
 }
 
-function cleanAttrs(attrs: string): string {
+const SAFE_RASTER_DATA_IMAGE = /^data:image\/(?:png|jpeg|jpg|gif|webp);base64,([A-Za-z0-9+/=]+)$/i;
+
+/** Decoded byte length of a base64 string without allocating a full Buffer. */
+function base64ByteLength(b64: string): number {
+  const padding = b64.endsWith("==") ? 2 : b64.endsWith("=") ? 1 : 0;
+  return Math.floor((b64.length * 3) / 4) - padding;
+}
+
+/** True when value is an inline raster image data URL (png/jpeg/gif/webp) within MAX_IMAGE_BYTES. */
+export function isAllowedRasterImageDataUrl(value: string): boolean {
+  const trimmed = decodeForCheck(value).replace(/[\u0000-\u0020\u007f-\u009f]+/g, "");
+  const m = SAFE_RASTER_DATA_IMAGE.exec(trimmed);
+  if (!m) return false;
+  const b64 = m[1];
+  if (b64.length % 4 !== 0) return false;
+  const bytes = base64ByteLength(b64);
+  return bytes > 0 && bytes <= MAX_IMAGE_BYTES;
+}
+
+/** Returns an error message when HTML contains a disallowed or oversized data:image URL (e.g. SVG or >1 MB). */
+export function findInvalidInlineImageError(html: string): string | null {
+  TAG.lastIndex = 0;
+  let tagMatch: RegExpExecArray | null;
+  while ((tagMatch = TAG.exec(html))) {
+    const tagName = tagMatch[1].toLowerCase();
+    const attrs = tagMatch[2];
+    ATTR.lastIndex = 0;
+    let attrMatch: RegExpExecArray | null;
+    while ((attrMatch = ATTR.exec(attrs))) {
+      const name = attrMatch[2].toLowerCase();
+      const rawVal = attrMatch[4] === undefined ? "" : unquote(attrMatch[4]);
+      if (tagName === "img" && name === "src") {
+        const cleaned = decodeForCheck(rawVal).replace(/[\u0000-\u0020\u007f-\u009f]+/g, "").toLowerCase();
+        if (cleaned.startsWith("data:image/") && !isAllowedRasterImageDataUrl(rawVal)) {
+          return "Only PNG, JPEG, GIF, and WebP images up to 1 MB are allowed";
+        }
+      }
+    }
+  }
+  return null;
+}
+
+function cleanAttrs(tagName: string, attrs: string): string {
   return attrs.replace(ATTR, (whole: string, _sep: string, name: string, _eq: string, value?: string) => {
     const n = name.toLowerCase();
     const v = value === undefined ? "" : unquote(value);
     if (n.startsWith("on") || n === "srcdoc") return "";
-    if (URL_ATTRS.has(n) && isScriptUrl(v)) return "";
+    if (URL_ATTRS.has(n) && isScriptUrl(v)) {
+      if (tagName === "img" && n === "src" && isAllowedRasterImageDataUrl(v)) return whole;
+      return "";
+    }
     if (n === "style" && hasScriptCss(v)) return "";
     return whole;
   });
@@ -97,7 +144,7 @@ export function stripDangerousHtml(html: string): string {
     out = out
       .replace(PAIRED, "")
       .replace(LOOSE, "")
-      .replace(TAG, (_whole, name: string, attrs: string) => `<${name}${cleanAttrs(attrs)}>`);
+      .replace(TAG, (_whole, name: string, attrs: string) => `<${name}${cleanAttrs(name.toLowerCase(), attrs)}>`);
     if (out === before) break;
   }
   return out;
