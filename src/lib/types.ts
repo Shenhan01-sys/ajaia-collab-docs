@@ -18,11 +18,20 @@ export interface DocumentSummary {
   role: Role; // caller's role on this document
 }
 
+/**
+ * General access: "restricted" = only the owner and explicitly shared people;
+ * "viewer" / "editor" = every signed-in user who has the link gets that role.
+ */
+export type GeneralAccess = "restricted" | "viewer" | "editor";
+
 /** Full document (GET /api/documents/:id). content is TipTap HTML. */
 export interface DocumentDetail extends DocumentSummary {
   content: string;
   createdAt: string;
   shares: ShareEntry[]; // only filled for the owner; [] for others
+  generalAccess: GeneralAccess; // always filled; only the owner can change it
+  /** True when the caller's role comes from (or was raised by) the link, not from an explicit share. */
+  viaLink: boolean;
 }
 
 export interface ShareEntry {
@@ -70,6 +79,17 @@ export interface PresenceResponse {
 
 export const MAX_COMMENT_LENGTH = 2000;
 export const MAX_TITLE_LENGTH = 200;
-export const MAX_CONTENT_BYTES = 1_000_000; // 1 MB of HTML
+// 4 MB of HTML: room for a few inline images while staying under the
+// 4.5 MB request body limit of Vercel functions.
+export const MAX_CONTENT_BYTES = 4_000_000;
+/** Inline images (data:image/png|jpeg|gif|webp) are capped per image. */
+export const MAX_IMAGE_BYTES = 1024 * 1024;
+
+/** Page margins in CSS pixels, saved per document (ruler). */
+export interface PageSettings {
+  marginLeft: number;
+  marginRight: number;
+}
+export const DEFAULT_PAGE_SETTINGS: PageSettings = { marginLeft: 96, marginRight: 96 };
 export const MAX_UPLOAD_BYTES = 2 * 1024 * 1024; // 2 MB
 export const ALLOWED_UPLOAD_EXTENSIONS = [".txt", ".md", ".docx"] as const;

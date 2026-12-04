@@ -74,6 +74,20 @@ const SCHEMA = [
   `CREATE INDEX IF NOT EXISTS idx_versions_document ON versions(document_id)`,
   // General access ("anyone in the workspace with the link"). A separate table
   // instead of a new column so existing databases need no ALTER TABLE.
+  `CREATE TABLE IF NOT EXISTS page_settings (
+     document_id TEXT PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,
+     margin_left INTEGER NOT NULL,
+     margin_right INTEGER NOT NULL,
+     updated_at TEXT NOT NULL
+   )`,
+  // Documents a user opened through a general-access link, so they show up
+  // under "Shared with me" like in Google Docs.
+  `CREATE TABLE IF NOT EXISTS link_visits (
+     document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+     user_id TEXT NOT NULL REFERENCES users(id),
+     last_opened_at TEXT NOT NULL,
+     PRIMARY KEY (document_id, user_id)
+   )`,
   `CREATE TABLE IF NOT EXISTS link_access (
      document_id TEXT PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,
      role TEXT NOT NULL CHECK (role IN ('editor','viewer')),
