@@ -1,5 +1,7 @@
 # Submission Summary
 
+**Author:** Hans Gunawan
+
 - **Live product:** https://ajaia-collab-docs-six.vercel.app
 - **Walkthrough video:** see `VIDEO_URL.txt`
 - **Source code:** `source-code.zip` in this folder (the development vault with decisions, bug book, and agent logs is in `docs/dev-vault/`)

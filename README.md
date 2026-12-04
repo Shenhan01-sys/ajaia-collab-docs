@@ -1,5 +1,7 @@
 # Ajaia Collaborative Docs
 
+**Author:** Hans Gunawan
+
 A collaborative document editor modeled on the Google Docs experience: create, format, import, share, comment on, and co-edit rich-text documents.
 
 - **Live demo:** https://ajaia-collab-docs-six.vercel.app
