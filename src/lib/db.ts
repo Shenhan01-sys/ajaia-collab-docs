@@ -72,6 +72,13 @@ const SCHEMA = [
      created_at TEXT NOT NULL
    )`,
   `CREATE INDEX IF NOT EXISTS idx_versions_document ON versions(document_id)`,
+  // General access ("anyone in the workspace with the link"). A separate table
+  // instead of a new column so existing databases need no ALTER TABLE.
+  `CREATE TABLE IF NOT EXISTS link_access (
+     document_id TEXT PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,
+     role TEXT NOT NULL CHECK (role IN ('editor','viewer')),
+     updated_at TEXT NOT NULL
+   )`,
   `CREATE TABLE IF NOT EXISTS presence (
      document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
      user_id TEXT NOT NULL REFERENCES users(id),
