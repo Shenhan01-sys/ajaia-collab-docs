@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import "@tiptap/extension-image";
 import type { Editor } from "@tiptap/react";
 import { MAX_IMAGE_BYTES } from "@/lib/types";
+import { button } from "../../ui";
 
 export const ALLOWED_IMAGE_TYPES = new Set([
   "image/png",
@@ -188,7 +189,7 @@ export function InsertImageButton({ editor }: { editor: Editor | null }) {
                   <button
                     type="button"
                     onClick={() => setOpen(false)}
-                    className="rounded border px-3 py-1.5 text-sm"
+                    className={button.secondary}
                   >
                     Cancel
                   </button>
@@ -219,11 +220,11 @@ export function InsertImageButton({ editor }: { editor: Editor | null }) {
                   <button
                     type="button"
                     onClick={() => setOpen(false)}
-                    className="rounded border px-3 py-1.5 text-sm"
+                    className={button.secondary}
                   >
                     Cancel
                   </button>
-                  <button type="submit" className="rounded bg-blue-700 px-3 py-1.5 text-sm text-white">
+                  <button type="submit" className={button.primary}>
                     Insert
                   </button>
                 </div>
